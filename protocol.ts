@@ -26,9 +26,14 @@ export const Command = union([
 ]);
 export type Command = Static<typeof Command>;
 
+const Step = obj({
+	name: str(), status: oneOf("running", "done", "error"), start: opt(int()), end: opt(int()),
+});
+export type Step = Static<typeof Step>;
+
 const Line = obj({
 	id: int(), role: oneOf("user", "assistant", "tool", "system"), text: str(),
-	pending: opt(bool()), images: opt(images),
+	pending: opt(bool()), images: opt(images), steps: opt(arr(Step)),
 });
 export type Line = Static<typeof Line>;
 

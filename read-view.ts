@@ -64,7 +64,7 @@ function input(id: number, entry: Input | undefined, content: Content, reader: s
 	return { id, role: "user", text, pictures };
 }
 
-function committed(entry: EntryRecord, reader: string): Row | undefined {
+function committed(entry: EntryRecord, reader: string, starts: Map<string, number>): Row | undefined {
 	const { id, kind } = entry;
 	const message = entry.model?.[0];
 	if (ChatEntry.is(entry)) return { id, role: "system", text: `${entry.data.author.name} (chat): ${entry.data.said}` };
@@ -72,13 +72,21 @@ function committed(entry: EntryRecord, reader: string): Row | undefined {
 	if (kind === "pi.reset") return { id, role: "system", text: "New context" };
 	if (message?.role === "user") return input(id, entry, message.content as Content, reader);
 	if (kind === "pi.tool-result" && message?.role === "toolResult") {
+		const start = starts.get(message.toolCallId);
 		const parts = message.content as unknown as Exclude<Content, string>;
 		return {
 			id, role: "tool", text: `${message.toolName} ${message.isError ? "failed" : "finished"}`,
+			steps: [{
+				name: message.toolName, status: message.isError ? "error" : "done",
+				...(start !== undefined && { start, end: message.timestamp }),
+			}],
 			pictures: parts.filter((part) => part.type === "image"),
 		};
 	}
 	if (kind !== "pi.assistant" || message?.role !== "assistant") return;
+	for (const part of message.content) {
+		if (part.type === "toolCall") starts.set(part.id, message.timestamp);
+	}
 	const text = words(message.content);
 	if (text) return { id, role: "assistant", text };
 	if (message.stopReason === "aborted") return { id, role: "system", text: "Stopped" };
@@ -91,7 +99,10 @@ function tail(live: LiveState | undefined, inbox: readonly Queued[], reader: str
 	const draft = words(live?.generation?.message?.content ?? []);
 	const tools = live?.tools?.filter((tool) => tool.status !== "done").map((tool) => tool.name);
 	if (draft) rows.push({ id: 0, role: "assistant", text: draft, pending: true });
-	else if (tools?.length) rows.push({ id: 0, role: "tool", text: `Running ${tools.join(", ")}`, pending: true });
+	else if (tools?.length) rows.push({
+		id: 0, role: "tool", text: `Running ${tools.join(", ")}`, pending: true,
+		steps: tools.map((name) => ({ name, status: "running" })),
+	});
 	else if (live?.runFailure && !live.run) {
 		rows.push({ id: 0, role: "system", text: live.runFailure.reason === "aborted" ? "Stopped" : "Run failed" });
 	}
@@ -114,8 +125,9 @@ async function pageRows(feed: Feed, view: ConversationView, before: number | und
 		more = page.more;
 	}
 	const rows: Row[] = [];
+	const starts = new Map<string, number>();
 	for (const item of items) {
-		const row = committed(item, reader);
+		const row = committed(item, reader, starts);
 		if (row) rows.push(row);
 	}
 	// Even a page containing only hidden entries needs a cursor.

@@ -15,7 +15,7 @@ import { SignIns } from "@earendil-works/pi-roam/v1/server/sign-in";
 import type { ModelId } from "@earendil-works/pi-roam/v1/providers";
 import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import {
-	BROWSER_SKIP, Browser, DESKTOP, owner, person, TEST_MODEL_PROVIDER, testModelProvider, type TestServer, thingsStore,
+	BROWSER_SKIP, Browser, callsAnswer, DESKTOP, owner, person, TEST_MODEL_PROVIDER, testModelProvider, type TestServer, thingsStore,
 } from "@earendil-works/pi-roam/v1/testing";
 import { Pairing } from "../contract.ts";
 import { Delegation } from "../delegation-contract.ts";
@@ -253,7 +253,11 @@ it("navigates between local and remote sessions in Coding history", { skip: BROW
 	const local = await isolatedPi(t, [TEST_MODEL_PROVIDER]);
 	const principal = await owner(local, context);
 	const { pi } = await thingsStore(local.host, context);
-	const provider = await testModelProvider(local, { workspace: pi, by: principal, script: ["OK"] }, context);
+	const tools = callsAnswer([
+		{ tool: "bash", args: { command: "echo hidden-command-output" } },
+		{ tool: "bash", args: { command: "echo hidden-second-output" } },
+	]);
+	const provider = await testModelProvider(local, { workspace: pi, by: principal, script: [tools, "OK"] }, context);
 	const localSession = await local.host.root(async (root) => {
 		const { workspace } = await makeWorkspace(await root.get(Things, {}), SessionWorkspace, {
 			workspace: pi, name: "Local review", by: { kind: "person", person: principal.person },
@@ -270,7 +274,7 @@ it("navigates between local and remote sessions in Coding history", { skip: BROW
 	await granting.shareInbox({ id: grant.id, enabled: true }, context);
 	const question = await ask(remote.pi, "What color?");
 	const { pi: workspace } = await thingsStore(remote.pi.host, context);
-	await testModelProvider(remote.pi, { workspace, by: await owner(remote.pi, context), script: ["Acknowledged"] }, context);
+	await testModelProvider(remote.pi, { workspace, by: await owner(remote.pi, context), script: [tools, "Acknowledged"] }, context);
 	const offer = await pairing.call({ id, command: { op: "models", workspace } }, context);
 	assert.equal(offer.kind, "models");
 	const row = offer.models[0]!;
@@ -296,6 +300,11 @@ it("navigates between local and remote sessions in Coding history", { skip: BROW
 	const visible = (selector: string) => browser.wait(`document.querySelector(${JSON.stringify(selector)})`);
 	await visible(localField);
 	const localBox = await browser.box(localField);
+	await browser.type(localField, "Say OK");
+	await browser.enter();
+	const nativeActivity = "[data-coding-session] [data-transcript-activity]";
+	await browser.wait(`document.querySelector('${nativeActivity}')?.innerText.includes("Ran 2 commands")`);
+	const activityBox = await browser.box(nativeActivity);
 	const initial = await browser.evaluate("location.href");
 	await browser.click(remoteRow("Alpha"));
 	await visible(panel + " [data-providers-model-trigger]");
@@ -326,6 +335,16 @@ it("navigates between local and remote sessions in Coding history", { skip: BROW
 	await browser.type(remoteField, "Say OK");
 	await browser.enter();
 	await browser.wait(`document.querySelector('${panel}')?.innerText.includes("Acknowledged")`);
+	const activity = panel + " [data-remote-activity]";
+	await browser.wait(`document.querySelector('${activity}')?.innerText.includes("Ran 2 commands")`);
+	const remoteActivity = await browser.box(activity);
+	await browser.wait(`/\\d+s/.test(document.querySelector('${activity}').innerText)`);
+	assert.equal(remoteActivity.x, activityBox.x);
+	assert.equal(remoteActivity.width, activityBox.width);
+	assert.equal(remoteActivity.height, activityBox.height);
+	await browser.click(activity);
+	await visible(activity + '[aria-expanded="true"]');
+	assert.equal(await browser.evaluate(`document.querySelector('${panel}').innerText.includes("hidden-command-output")`), false);
 	await browser.click('[aria-label="New session on Studio"]');
 	await browser.type('[aria-label="Session name"]', "Gamma");
 	await browser.click(panel + " [data-providers-model-trigger]");

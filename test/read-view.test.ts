@@ -101,13 +101,30 @@ it("requests older IDs exclusively and omits the live tail and raw tool output f
 	const latest = await readView(ctx, "session");
 	assert.equal(latest.more, true);
 	assert.deepEqual(latest.entries, [
-		{ id: 9, role: "tool", text: "read finished", images: [image] },
-		{ id: 0, role: "tool", text: "Running write", pending: true },
+		{ id: 9, role: "tool", text: "read finished", images: [image], steps: [{ name: "read", status: "done" }] },
+		{ id: 0, role: "tool", text: "Running write", pending: true, steps: [{ name: "write", status: "running" }] },
 	]);
 	const older = await readView(ctx, "session", latest.entries[0]!.id);
 	assert.deepEqual(queries, [{ maxEntry: 8, limit: 60 }]);
 	assert.equal(older.more, false);
 	assert.deepEqual(older.entries.map((line) => line.text), ["First", "Second"]);
+});
+
+it("matches timing to tool calls without transferring arguments, diagnostics or output", async () => {
+	const { ctx } = fixture([
+		{ id: 1, kind: "pi.assistant", model: [{ role: "assistant", timestamp: 1000, content: [
+			{ type: "toolCall", id: "call", name: "bash", arguments: { command: "private" } },
+		] }] },
+		{ id: 2, kind: "pi.tool-result", data: { diagnostics: [{ message: "private" }] }, model: [{
+			role: "toolResult", toolCallId: "call", toolName: "bash", isError: true, timestamp: 4200,
+			content: [text("private")],
+		}] },
+	]);
+	const view = await readView(ctx, "session");
+	assert.equal(checkValue(Reply, view), undefined);
+	assert.deepEqual(view.entries, [{
+		id: 2, role: "tool", text: "bash failed", steps: [{ name: "bash", status: "error", start: 1000, end: 4200 }],
+	}]);
 });
 
 it("keeps the newest rows within a page and leaves a cursor for everything older", async () => {

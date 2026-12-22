@@ -5,6 +5,7 @@ import { ComputerIcon, KeyboardArrowDownIcon, Menu, usePopup } from "@earendil-w
 import { ModelPicker } from "@earendil-works/pi-roam/v1/web/providers";
 import { TranscriptColumn, TranscriptDock } from "@earendil-works/pi-roam/v1/web/transcript";
 import { type CSSProperties, type ReactNode, memo, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Activity, activityRows } from "./activity.tsx";
 import type { Outcome, Peer } from "./contract.ts";
 import type { Command, Line } from "./protocol.ts";
 import type { SidebarGroups } from "./sidebar.ts";
@@ -105,7 +106,7 @@ const markdown: Partial<MarkdownComponents> = {
 	diagram: ({ source }) => <CodeBlock code={source} language="mermaid" open={false} />,
 };
 
-const Entry = memo(function Entry({ role, text, pending, images }: Line) {
+const Entry = memo(function Entry({ role, text, pending, images, steps }: Line) {
 	const pictures = images?.length ? <Pictures images={images} /> : null;
 	if (role === "user") return (
 		<Message.Root align="end" aria-label="User" pending={pending}>
@@ -119,7 +120,8 @@ const Entry = memo(function Entry({ role, text, pending, images }: Line) {
 			{pictures}
 		</div>
 	);
-	return <div style={quiet}>{role === "tool" && <strong>Tool · </strong>}{text}{pictures}</div>;
+	if (role === "tool" && steps?.length) return <div><Activity steps={steps} />{pictures}</div>;
+	return <div style={quiet}>{text}{pictures}</div>;
 });
 
 // A fresh page replaces the stream and queue (synthetic IDs), not the earlier pages the reader loaded.
@@ -205,10 +207,10 @@ function Transcript({ view, loading, disabled, older }: {
 							older(first);
 						}}>Load earlier messages</Button>
 					)}
-					{view?.entries.map((line) => <Entry key={line.id} {...line} />)}
+					{view && activityRows(view.entries).map((line) => <Entry key={line.id} {...line} />)}
 					{!view && !disabled && <div style={quiet}>Loading conversation…</div>}
 					{view && !view.entries.length && !view.working && <div style={{ ...quiet, textAlign: "center" }}>Start of conversation</div>}
-					{view?.working && <div role="status" style={quiet}>Working…</div>}
+					{view?.working && !view.entries.some((line) => line.pending && line.steps) && <div role="status" style={quiet}>Working…</div>}
 				</div>
 			</TranscriptColumn>
 		</div>

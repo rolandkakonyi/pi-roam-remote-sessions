@@ -45,7 +45,9 @@ Use the model and thinking controls below the message field. The Pi name on
 the right opens **Rename**, **Archive** and **Close**. The conversation shows
 Markdown, code, tool activity and images. You can send a follow-up, steer
 or stop a run. Attach up to four PNG, JPEG, GIF or WebP images (6 MiB total).
-Open the originating Pi for its other views and tools.
+Consecutive tool calls share an activity row. Expand it for tool names and
+statuses. Tool arguments, raw text results and private reasoning stay on the
+originating Pi. Open that Pi for its full steps view and other tools.
 
 The sidebar polls for changes and reconnects automatically. When a Pi is
 offline, its actions are disabled. The local index keeps only project and
