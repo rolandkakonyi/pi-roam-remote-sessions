@@ -4,19 +4,19 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { it, type TestContext } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
-import { BACKGROUND_CONTEXT as context, SelectionList, Workspace } from "@earendil-works/pi-roam/v1";
+import { BACKGROUND_CONTEXT as context, Workspace } from "@earendil-works/pi-roam/v1";
 import { Project } from "@earendil-works/pi-roam/v1/coding";
 import { makeWorkspace, Things } from "@earendil-works/pi-roam/v1/server";
 import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import { owner, person as createPerson, testServer, thingsStore } from "@earendil-works/pi-roam/v1/testing";
 import { Pairing } from "../contract.ts";
-import { remoteSessions } from "../plugin.ts";
-import { LiveSessions } from "../server.ts";
+import { sessionIndex } from "../session-index.ts";
+import { updateSidebar } from "../sidebar.ts";
 
 async function isolatedPi(t: TestContext) {
 	const plugin = await mkdtemp(join(tmpdir(), "remote-sessions-"));
 	t.after(() => rm(plugin, { recursive: true, force: true }));
-	for (const file of ["plugin.json", "plugin.ts", "server.ts", "contract.ts", "invitations.ts"]) {
+	for (const file of ["plugin.json", "plugin.ts", "server.ts", "contract.ts", "invitations.ts", "session-index.ts", "sidebar.ts"]) {
 		await cp(file, join(plugin, file));
 	}
 	const server = await testServer({ plugins: [plugin] }, context);
@@ -43,7 +43,7 @@ it("allows only an owner to issue pairing invitations, not a local editor", asyn
 	);
 });
 
-it("lists global and project sessions but excludes archived sessions and project rows", async (t) => {
+it("groups live sessions by project and drops archived sessions", async (t) => {
 	const server = await isolatedPi(t);
 	const { person } = await owner(server, context);
 	const { pi } = await thingsStore(server.host, context);
@@ -75,17 +75,12 @@ it("lists global and project sessions but excludes archived sessions and project
 				await delay(25);
 			}
 		}
-		const list = await ctx.get(SelectionList, {
-			workspace: pi,
-			screen: remoteSessions.id("test"),
-			selection: LiveSessions.name,
-		});
-		const watch = await list.list.watch(ctx);
-		try {
-			const rows = watch.value.rows.map(({ name, parent }) => [name, parent]);
-			assert.deepEqual(rows.toSorted(), [["Global session", pi], ["Project session", project]]);
-		} finally {
-			await watch.stop();
-		}
+		const groups = await sessionIndex(ctx, pi);
+		const sidebar = updateSidebar(undefined, { kind: "index", groups });
+		assert.equal(sidebar.online, true);
+		assert.deepEqual(sidebar.groups.map(({ id, name, sessions }) => [id, name, sessions.map((s) => s.name)]), [
+			[pi, "Global", ["Global session"]],
+			[project, "Example", ["Project session"]],
+		]);
 	}, context, { principal: { kind: "person", person, name: "Owner" } });
 });

@@ -1,18 +1,11 @@
 import { defineFacet } from "@earendil-works/pi-roam/v1";
 import { admitOwner, serveSelections } from "@earendil-works/pi-roam/v1/server";
-import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import { Pairing } from "./contract.ts";
 import { Invitations } from "./invitations.ts";
-import { remoteSessions } from "./plugin.ts";
-
-export const LiveSessions = remoteSessions.selection("live-sessions", {
-	kinds: [SessionWorkspace],
-	depth: "everything",
-	sort: [{ by: "touchedAt", dir: "desc" }],
-});
+import { SidebarRows } from "./session-index.ts";
 
 export default defineFacet((host) => {
-	serveSelections(host, [LiveSessions]);
+	serveSelections(host, [SidebarRows]);
 	const invitations = new Invitations();
 	host.serve(
 		Pairing,
