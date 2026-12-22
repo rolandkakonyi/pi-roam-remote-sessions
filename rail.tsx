@@ -4,6 +4,7 @@ import {
 	AddIcon,
 	ChevronRightIcon,
 	ErrorLine,
+	InboxIcon,
 	KeyboardArrowDownIcon,
 	PageConnection,
 	type PlainAccess,
@@ -24,6 +25,8 @@ import { SessionMark } from "@earendil-works/pi-roam/v1/web/sessions";
 import { TranscriptColumn } from "@earendil-works/pi-roam/v1/web/transcript";
 import { type CSSProperties, useCallback, useEffect, useState } from "react";
 import { type Outcome, Pairing, type Peer } from "./contract.ts";
+import { RemoteInbox } from "./inbox.tsx";
+import { usePoll } from "./use-poll.ts";
 import { PairingSettings } from "./pairing.tsx";
 import { remoteSessions } from "./plugin.ts";
 import type { Command } from "./protocol.ts";
@@ -31,49 +34,27 @@ import { RemotePanel } from "./remote-panel.tsx";
 import { type SidebarGroups, type SidebarState, updateSidebar } from "./sidebar.ts";
 
 type Api = PlainAccess<typeof Pairing>;
-type Target = { id: string; session?: string };
+type Target = { id: string; session?: string; inbox?: boolean };
 
 export const sessionRoute: RouteShape<Target | undefined> = {
 	parse(segments) {
 		if (!segments.length) return { value: undefined, inner: [] };
 		const [kind, id, session] = segments;
 		if (!id || segments.some((part) => !/^[a-zA-Z0-9_-]{1,200}$/.test(part))) return undefined;
+		if (kind === "inbox" && segments.length === 2) return { value: { id, inbox: true }, inner: [] };
 		if (kind === "new" && segments.length === 2) return { value: { id }, inner: [] };
 		if (kind === "session" && session && segments.length === 3) return { value: { id, session }, inner: [] };
 		return undefined;
 	},
 	format(target) {
 		if (!target) return [];
+		if (target.inbox) return ["inbox", target.id];
 		return target.session ? ["session", target.id, target.session] : ["new", target.id];
 	},
 };
 
 // The routed view owns the active Pi's poll even when the sidebar is hidden.
 const Active = plugin(remoteSessions.name).pageSlot<(Target & SidebarState) | undefined>("active", { initial: undefined });
-
-// A fresh read on reconnect or return to the page. A late answer from the previous visit can't replace it.
-function usePoll(enabled: boolean, read: (current: () => boolean) => Promise<void>, delay: number) {
-	const [revision, setRevision] = useState(0);
-	const refresh = useCallback(() => setRevision((value) => value + 1), []);
-	useEffect(() => {
-		if (!enabled) return;
-		let active = true;
-		let timer: number;
-		async function poll() {
-			if (document.hidden) return;
-			await read(() => active);
-			if (active) timer = window.setTimeout(poll, delay);
-		}
-		void poll();
-		document.addEventListener("visibilitychange", refresh);
-		return () => {
-			active = false;
-			window.clearTimeout(timer);
-			document.removeEventListener("visibilitychange", refresh);
-		};
-	}, [enabled, read, delay, revision, refresh]);
-	return refresh;
-}
 
 export function RemoteRail({ root }: { root: WorkspaceId }) {
 	const me = useMe();
@@ -200,27 +181,33 @@ function OwnerScreen({ api, route, workspace }: {
 	);
 	const peer = peers.outgoing.find((row) => row.id === target.id);
 	if (!peer) return <ErrorLine text="Pairing unavailable." />;
-	return <ActivePanel key={peer.id} peer={peer} api={api} connected={connected} session={target.session}
+	return <ActivePanel key={peer.id} peer={peer} api={api} connected={connected} target={target}
 		open={(session) => route.replace({ id: peer.id, session })}
 		close={() => links.replace({ kind: "workspace", workspace })} />;
 }
 
-function ActivePanel({ api, peer, connected, session, open, close }: {
+function ActivePanel({ api, peer, connected, target, open, close }: {
 	api: Api;
 	peer: Peer;
 	connected: boolean;
-	session?: string;
+	target: Target;
 	open: (session: string) => void;
 	close: () => void;
 }) {
 	const { state, checked, revoked, call, refresh } = usePeer(api, peer, connected);
+	const { id, session, inbox } = target;
 	const [, setActive] = usePageSlot(Active);
 	useEffect(() => {
-		setActive({ id: peer.id, session, ...state });
+		setActive({ id, session, inbox, ...state });
 		return () => setActive(undefined);
-	}, [setActive, peer.id, session, state]);
+	}, [setActive, id, session, inbox, state]);
 	if (revoked) return <ErrorLine text="Pairing revoked." />;
 	if (!checked) return null;
+	if (inbox) {
+		if (!connected || !state.online) return <ErrorLine text="Remote Inbox is offline." />;
+		if (state.waiting === undefined) return <ErrorLine text="Inbox sharing is off on this Pi." />;
+		return <RemoteInbox peer={peer} call={call} refresh={refresh} />;
+	}
 	return <RemotePanel key={session ?? ""} peer={peer} groups={state.groups} session={session}
 		online={connected && state.online} call={call}
 		refresh={refresh} close={close} open={open} />;
@@ -238,6 +225,7 @@ function PeerRows({ api, peer, connected, active, show }: {
 	const { state, revoked } = usePeer(api, peer, connected && !active);
 	const online = connected && !revoked && (active ?? state).online;
 	const groups = revoked ? [] : (active ?? state).groups;
+	const waiting = (active ?? state).waiting;
 	const status = revoked ? "Revoked" : online ? "Online" : "Offline";
 	return (
 		<>
@@ -257,6 +245,14 @@ function PeerRows({ api, peer, connected, active, show }: {
 					<AddIcon />
 				</IconButton>
 			</Stack>
+			{expanded && online && waiting !== undefined && (
+				<Button hierarchy="tertiary" style={line} aria-label={`Inbox on ${peer.name}`}
+					aria-current={active?.inbox ? "page" : undefined} iconStart={<InboxIcon />}
+					onClick={() => show({ id, inbox: true })}>
+					<span style={label}>Inbox</span>
+					<small>{waiting}</small>
+				</Button>
+			)}
 			{expanded && groups.map((group) => (
 				<Group
 					key={group.id} group={group} online={online} selected={active?.session}

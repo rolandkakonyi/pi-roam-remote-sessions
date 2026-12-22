@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { it, type TestContext } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { getCACertificates, setDefaultCACertificates } from "node:tls";
-import { BACKGROUND_CONTEXT as context, type SessionId, SIGN_IN_STORAGE } from "@earendil-works/pi-roam/v1";
+import { BACKGROUND_CONTEXT as context, PI_WORKSPACE, Question, Request, type SessionId, SIGN_IN_STORAGE, Workspace } from "@earendil-works/pi-roam/v1";
 import { makeWorkspace, Things } from "@earendil-works/pi-roam/v1/server";
 import { SignIns } from "@earendil-works/pi-roam/v1/server/sign-in";
 import type { ModelId } from "@earendil-works/pi-roam/v1/providers";
@@ -19,6 +19,7 @@ import {
 } from "@earendil-works/pi-roam/v1/testing";
 import { Pairing } from "../contract.ts";
 import { Delegation } from "../delegation-contract.ts";
+import type { Command } from "../protocol.ts";
 import { httpsOrigin } from "../transport.ts";
 import { isolatedPi } from "./pi.ts";
 
@@ -36,9 +37,16 @@ async function destination(t: TestContext) {
 	t.after(() => rm(folder, { recursive: true, force: true }));
 	await writeFile(join(folder, "plugin.json"), JSON.stringify({ name: "test.origin", title: "Test origin", description: "Admit the test proxy.", version: "1.0.0" }));
 	await writeFile(join(folder, "server.ts"), `
-		import { defineFacet } from "@earendil-works/pi-roam/v1";
-		import { Http } from "@earendil-works/pi-roam/v1/server";
-		export default defineFacet((_, self) => self.contribute(Http, { hosts: ["peer.example.test"] }));
+		import { defineFacet, editor, plugin, Question } from "@earendil-works/pi-roam/v1";
+		import { Http, serveRequestTypes } from "@earendil-works/pi-roam/v1/server";
+		const special = plugin("test.origin").request("special", {
+			version: 1, input: Question.input, answer: Question.answer, answeredBy: { atLeast: editor },
+			describe: ({ question }) => question,
+		});
+		export default defineFacet((_, self) => {
+			self.contribute(Http, { hosts: ["peer.example.test"] });
+			serveRequestTypes(self, [special]);
+		});
 	`);
 	const pi = await isolatedPi(t, [folder, TEST_MODEL_PROVIDER]);
 	const key = join(folder, "key.pem");
@@ -171,6 +179,75 @@ it("pairs real Pis one way, keeps metadata through a restart, reconnects and hon
 	granting.release();
 });
 
+async function ask(pi: TestServer, question: string, choices?: string[]) {
+	const client = await asOwner(pi);
+	const place = await client.get(Workspace, { workspace: PI_WORKSPACE }, context);
+	const { request } = await place.raise!({
+		type: Question.name, input: { question, ...(choices && { choices }) }, why: "Review",
+	}, context);
+	place.release();
+	return request;
+}
+
+it("shares only the granting owner's actionable Inbox and settles each question once", async (t) => {
+	const remote = await destination(t);
+	const local = await isolatedPi(t);
+	const target = await asOwner(remote.pi);
+	const granting = await target.get(Pairing, {}, context);
+	const pairing = await (await asOwner(local)).get(Pairing, {}, context);
+	const { code } = await granting.invite({}, context);
+	await pairing.connect({ origin: remote.origin, code, name: "Studio", label: "Desk" }, context);
+	const { id } = (await pairing.peers({}, context)).outgoing[0]!;
+	const grant = (await granting.peers({}, context)).incoming[0]!;
+	const call = (command: Command) => pairing.call({ id, command }, context);
+	const share = (enabled: boolean) => granting.shareInbox({ id: grant.id, enabled }, context);
+	const request = await ask(remote.pi, "Which?", ["First", "Second"]);
+	const other = await ask(remote.pi, "Comment?");
+	const reply = { op: "answer", request, answer: { text: "Second" } } as const;
+	assert.equal(grant.inbox, false);
+	assert.ok(!("waiting" in await call({ op: "index" })));
+	assert.equal((await call({ op: "inbox" })).kind, "error");
+	assert.equal((await call(reply)).kind, "error");
+	await share(true);
+	const index = await call({ op: "index" });
+	assert.equal(index.kind, "index");
+	assert.equal(index.waiting, 2);
+	const page = await call({ op: "inbox" });
+	assert.equal(page.kind, "inbox");
+	assert.deepEqual(page.rows.map((row) => row.request), [other, request]);
+	assert.deepEqual(page.rows[1]?.question?.choices, ["First", "Second"]);
+	assert.ok(!JSON.stringify(await pairing.peers({}, context)).includes("Which?"));
+	assert.equal((await call({ ...reply, answer: { text: "Third" } })).kind, "error");
+	assert.equal((await call(reply)).kind, "ok");
+	assert.equal((await call({ op: "decline", request })).kind, "error");
+	const view = await (await target.get(Request, { request }, context)).read!({}, context);
+	assert.deepEqual(view.yourAnswer, { text: "Second" });
+	assert.equal(view.outcome?.kind, "resolved");
+	await share(false);
+	assert.equal((await call({ op: "decline", request: other })).kind, "error");
+	assert.equal((await call({ op: "inbox" })).kind, "error");
+	await share(true);
+	assert.equal((await call({ op: "decline", request: other })).kind, "ok");
+	const current = await call({ op: "index" });
+	assert.equal(current.kind, "index");
+	assert.equal(current.waiting, 0);
+	const place = await target.get(Workspace, { workspace: PI_WORKSPACE }, context);
+	const special = await place.raise!({
+		type: "test.origin.special", input: { question: "Private prefill" }, why: "Private reason",
+	}, context);
+	const forms = await call({ op: "inbox" });
+	assert.equal(forms.kind, "inbox");
+	assert.equal(forms.rows[0]?.type, "test.origin.special");
+	assert.ok(!JSON.stringify(forms).includes("Private"));
+	assert.equal((await call({ ...reply, request: special.request })).kind, "error");
+	assert.equal((await call({ op: "decline", request: special.request })).kind, "error");
+	remote.offline(true);
+	assert.equal((await call({ op: "inbox" })).kind, "offline");
+	remote.offline(false);
+	await granting.remove({ id: grant.id }, context);
+	assert.equal((await call({ op: "inbox" })).kind, "revoked");
+});
+
 it("navigates between local and remote sessions in Coding history", { skip: BROWSER_SKIP, timeout: 45_000 }, async (t) => {
 	const remote = await destination(t);
 	const local = await isolatedPi(t, [TEST_MODEL_PROVIDER]);
@@ -189,6 +266,9 @@ it("navigates between local and remote sessions in Coding history", { skip: BROW
 	const pairing = await (await asOwner(local)).get(Pairing, {}, context);
 	await pairing.connect({ origin: remote.origin, code, name: "Studio", label: "Desk" }, context);
 	const { id } = (await pairing.peers({}, context)).outgoing[0]!;
+	const grant = (await granting.peers({}, context)).incoming[0]!;
+	await granting.shareInbox({ id: grant.id, enabled: true }, context);
+	const question = await ask(remote.pi, "What color?");
 	const { pi: workspace } = await thingsStore(remote.pi.host, context);
 	await testModelProvider(remote.pi, { workspace, by: await owner(remote.pi, context), script: ["Acknowledged"] }, context);
 	const offer = await pairing.call({ id, command: { op: "models", workspace } }, context);
@@ -256,5 +336,16 @@ it("navigates between local and remote sessions in Coding history", { skip: BROW
 	await browser.click('[role="menuitem"]');
 	await visible(panel + ' [aria-label="Session name"]');
 	assert.equal(await browser.evaluate(`document.querySelector('${panel} [aria-label="Session name"]').value`), "Gamma");
+	await browser.click('[aria-label="Inbox on Studio"]');
+	const inbox = 'section[aria-label="Remote Inbox"]';
+	await visible(inbox + " li button");
+	await browser.click(inbox + " li button");
+	await browser.type(inbox + " textarea", "Blue");
+	await browser.evaluate(`[...document.querySelectorAll('${inbox} button')].find(b => b.innerText === 'Answer').click()`);
+	await browser.wait(`document.querySelector('${inbox}')?.innerText.includes("No pending requests")`);
+	const original = await (await asOwner(remote.pi)).get(Request, { request: question }, context);
+	assert.deepEqual((await original.read!({}, context)).yourAnswer, { text: "Blue" });
+	await browser.back();
+	await visible(remoteRow("Gamma") + '[aria-current="page"]');
 	assert.deepEqual(browser.errors, []);
 });

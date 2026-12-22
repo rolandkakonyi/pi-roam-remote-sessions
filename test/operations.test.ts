@@ -33,6 +33,14 @@ it("manages a native session and keeps owner and agent submissions distinct", as
 	const provider = await testModelProvider(server, { workspace, by: principal, script: ["Received"] }, context);
 	const call = (command: Command, agent?: { session: string; name: string }, by = principal) =>
 		server.host.root((root) => server.host.root((ctx) => execute(ctx, command, root, agent), root, { principal: by }), context);
+	const delegate = { name: "Reader", session: "caller" };
+	await server.host.root(async (ctx) => {
+		const delegated = (command: Command) => execute(ctx, command, ctx, delegate, true);
+		assert.ok(!("waiting" in await delegated({ op: "index" })));
+		await assert.rejects(delegated({ op: "inbox" }), /disabled/);
+		await assert.rejects(delegated({ op: "answer", request: "one", answer: { text: "OK" } }), /disabled/);
+		await assert.rejects(delegated({ op: "decline", request: "one" }), /disabled/);
+	}, context, { principal });
 	const offered = await call({ op: "models", workspace });
 	assert.equal(offered.kind, "models");
 	const row = offered.models.find((m) => m.provider === provider)!;

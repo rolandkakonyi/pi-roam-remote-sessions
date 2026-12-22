@@ -26,6 +26,7 @@ export function PairingSettings({ api, outgoing, incoming, refresh }: Controls &
 	outgoing: Peer[];
 	incoming: Incoming[];
 }) {
+	const share = useAction(api);
 	function remove(peer: Incoming, action: "Forget" | "Revoke") {
 		return (
 			<ConfirmPopover
@@ -64,11 +65,21 @@ export function PairingSettings({ api, outgoing, incoming, refresh }: Controls &
 			{incoming.length > 0 && (
 				<div>
 					<RowHeading>Pis with access to my sessions</RowHeading>
-					<RowList>
-						{incoming.map((peer) => (
-							<ValueRow key={peer.id} label={peer.name} control={remove(peer, "Revoke")} />
-						))}
-					</RowList>
+					<RowNote>
+						Sharing lets the paired owner see pending requests and answer or decline questions as you.
+						Permissions, sign-ins and other forms still require this Pi. Agents never get Inbox access.
+					</RowNote>
+					{share.error && <ErrorLine text="Could not change Inbox access." />}
+					{incoming.map((peer) => (
+						<RowList key={peer.id}>
+							<ValueRow label={peer.name} control={remove(peer, "Revoke")} />
+							<SwitchRow label={`Share Inbox with ${peer.name}`} checked={peer.inbox === true} disabled={share.pending}
+								onChange={(enabled) => void share.run(async (ctx) => {
+									await api.shareInbox({ id: peer.id, enabled }, ctx);
+									refresh();
+								})} />
+						</RowList>
+					))}
 				</div>
 			)}
 		</Stack>

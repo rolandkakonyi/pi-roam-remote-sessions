@@ -53,6 +53,24 @@ session IDs, names and last-known status. Viewing a conversation does not
 save a local copy. The panel refreshes while visible, about once per second
 during a run.
 
+## Remote Inbox
+
+On the **granting Pi**, open Remote sessions → settings → **Pis with access
+to my sessions**. Turn on **Share Inbox** for a trusted pairing. It starts
+off, is independent of agent access and can be turned off without revoking
+session access.
+
+On the **connecting Pi**, select **Inbox** under that Pi in the sidebar.
+The count and list show pending requests the granting owner can still answer.
+Select a question to send a written reply, choose an offered answer or decline.
+Replies are recorded as that owner and may appear in the originating conversation.
+Do not enter credentials or secrets. Other request types show their type and
+source, not the original form data. Use **Open on …** to review them on the
+originating Pi, which may require signing in. History stays there too.
+
+The plugin does not cache Inbox contents or counts on disk. Delegated agents
+cannot list or respond to Inbox requests through the plugin.
+
 ## Agent access
 
 Disabled by default for each paired Pi. In Remote sessions → settings,

@@ -1,4 +1,4 @@
-import { arr, bool, int, lit, obj, oneOf, opt, type Static, str, union } from "@earendil-works/pi-roam/v1";
+import { arr, bool, int, lit, obj, oneOf, opt, Question, type Static, str, union } from "@earendil-works/pi-roam/v1";
 import { ModelChoice } from "@earendil-works/pi-roam/v1/harness";
 import { ProviderRows } from "@earendil-works/pi-roam/v1/providers";
 import { SidebarGroups } from "./sidebar.ts";
@@ -9,6 +9,9 @@ const images = arr(obj({ mimeType: str({ max: 100 }), data: str() }));
 
 export const Command = union([
 	obj({ op: lit("index") }),
+	obj({ op: lit("inbox"), after: opt(id) }),
+	obj({ op: lit("answer"), request: id, answer: Question.answer }),
+	obj({ op: lit("decline"), request: id }),
 	obj({ op: lit("models"), workspace: str() }),
 	obj({ op: lit("create"), workspace: str(), name, model: opt(ModelChoice) }),
 	obj({ op: lit("view"), session: id, before: opt(int({ min: 1 })) }),
@@ -29,8 +32,15 @@ const Line = obj({
 });
 export type Line = Static<typeof Line>;
 
+const InboxItem = obj({
+	request: id, asker: str(), place: str(), raisedAt: int(), expiresAt: int(),
+	type: str(), question: opt(Question.input), why: opt(str()),
+});
+export type InboxItem = Static<typeof InboxItem>;
+
 export const Reply = union([
-	obj({ kind: lit("index"), groups: SidebarGroups }),
+	obj({ kind: lit("index"), groups: SidebarGroups, waiting: opt(int({ min: 0 })) }),
+	obj({ kind: lit("inbox"), rows: arr(InboxItem), next: opt(id) }),
 	obj({ kind: lit("models"), models: arr(ProviderRows) }),
 	obj({ kind: lit("created"), session: id }),
 	obj({ kind: lit("view"), working: bool(), entries: arr(Line), more: bool(), model: opt(ModelChoice) }),

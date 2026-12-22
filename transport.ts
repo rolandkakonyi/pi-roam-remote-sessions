@@ -90,16 +90,16 @@ export function serveEndpoint(host: FacetHost<PiRoamPrincipal>, peers: Peers, in
 				return answer(200, { token: await peers.grant(owner, request.label, ctx) });
 			}
 
-			const person = await peers.authenticate(request.token, ctx);
-			if (!person) return answer(403, "revoked");
-			const owner = await (await ctx.get(People, {})).named({ person }, ctx);
+			const grant = await peers.authenticate(request.token, ctx);
+			if (!grant) return answer(403, "revoked");
+			const owner = await (await ctx.get(People, {})).named({ person: grant.owner }, ctx);
 			if (!owner) return answer(403, "revoked");
 
 			const { command, agent } = request;
 			if (agent && !["index", "view", "create", "send", "stop"].includes(command.op)) return answer(400, "invalid");
 			// A grant acts only as the person who issued it, never as the server's default owner.
 			const reply = await runtime.value.host.root(
-				(caller) => execute(caller, command, ctx, agent), ctx, { principal: { kind: "person", ...owner } },
+				(caller) => execute(caller, command, ctx, agent, grant.inbox), ctx, { principal: { kind: "person", ...owner } },
 			);
 			return answer(200, reply);
 		}
