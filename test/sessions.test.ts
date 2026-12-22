@@ -2,22 +2,49 @@ import assert from "node:assert/strict";
 import { cp, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { it } from "node:test";
+import { it, type TestContext } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { BACKGROUND_CONTEXT as context, SelectionList, Workspace } from "@earendil-works/pi-roam/v1";
 import { Project } from "@earendil-works/pi-roam/v1/coding";
 import { makeWorkspace, Things } from "@earendil-works/pi-roam/v1/server";
 import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
-import { owner, testServer, thingsStore } from "@earendil-works/pi-roam/v1/testing";
+import { owner, person as createPerson, testServer, thingsStore } from "@earendil-works/pi-roam/v1/testing";
+import { Pairing } from "../contract.ts";
 import { remoteSessions } from "../plugin.ts";
 import { LiveSessions } from "../server.ts";
 
-it("lists global and project sessions but excludes archived sessions and project rows", async (t) => {
+async function isolatedPi(t: TestContext) {
 	const plugin = await mkdtemp(join(tmpdir(), "remote-sessions-"));
 	t.after(() => rm(plugin, { recursive: true, force: true }));
-	for (const file of ["plugin.json", "plugin.ts", "server.ts"]) await cp(file, join(plugin, file));
+	for (const file of ["plugin.json", "plugin.ts", "server.ts", "contract.ts", "invitations.ts"]) {
+		await cp(file, join(plugin, file));
+	}
 	const server = await testServer({ plugins: [plugin] }, context);
 	t.after(() => server.close(context));
+	return server;
+}
+
+it("allows only an owner to issue pairing invitations, not a local editor", async (t) => {
+	const server = await isolatedPi(t);
+	const { pi } = await thingsStore(server.host, context);
+	const principal = await owner(server, context);
+	const editor = await createPerson(server, { name: "Editor", in: [pi] }, context);
+	await server.host.root(async (ctx) => {
+		const pairing = await ctx.get(Pairing, {});
+		const invitation = await pairing.invite({}, ctx);
+		assert.ok(invitation.expiresAt > Date.now());
+		await pairing.cancel({}, ctx);
+	}, context, { principal });
+	await assert.rejects(
+		server.host.root(async (ctx) => {
+			await ctx.get(Pairing, {});
+		}, context, { principal: editor }),
+		{ code: "forbidden" },
+	);
+});
+
+it("lists global and project sessions but excludes archived sessions and project rows", async (t) => {
+	const server = await isolatedPi(t);
 	const { person } = await owner(server, context);
 	const { pi } = await thingsStore(server.host, context);
 	const by = { kind: "person", person } as const;
