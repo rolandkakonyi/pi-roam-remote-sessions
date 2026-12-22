@@ -10,6 +10,7 @@
 		"pi.secrets",
 		"pi.harness",
 		"pi.mentions",
-		"pi.providers"
+		"pi.providers",
+		"pi.transcript"
 	]
 }

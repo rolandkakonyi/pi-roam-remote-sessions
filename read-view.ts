@@ -177,7 +177,7 @@ export async function readView(ctx: Context, session: string, before?: number): 
 			return {
 				kind: "view", working: live?.run !== undefined,
 				...await boundedPage(rows, more, feed, ctx),
-				...(model && { model: { provider: model.provider, model: model.model } }),
+				...(model && { model }),
 			};
 		} finally {
 			ref.release();

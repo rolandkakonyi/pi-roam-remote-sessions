@@ -78,7 +78,7 @@ it("projects only visible words, names agent inputs, and follows a changing draf
 	const view = await readView(ctx, "session");
 	assert.equal(checkValue(Reply, view), undefined);
 	assert.deepEqual(view, {
-		kind: "view", working: true, more: false, model: { provider: "example", model: "small" },
+		kind: "view", working: true, more: false, model: { provider: "example", model: "small", thinking: "off" },
 		entries: [
 			{ id: 1, role: "user", text: "See @image", images: [image] },
 			{ id: 2, role: "assistant", text: "Agent Review: Looks good" },

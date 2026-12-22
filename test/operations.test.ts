@@ -35,8 +35,10 @@ it("manages a native session and keeps owner and agent submissions distinct", as
 		server.host.root((root) => server.host.root((ctx) => execute(ctx, command, root, agent), root, { principal: by }), context);
 	const offered = await call({ op: "models", workspace });
 	assert.equal(offered.kind, "models");
-	assert.deepEqual(offered.models.map((m) => m.model), ["faux-1", "faux-thinking"]);
-	const created = await call({ op: "create", workspace, name: "Draft", model: { provider, model: "faux-1" } });
+	const row = offered.models.find((m) => m.provider === provider)!;
+	assert.deepEqual(row.models.map((m) => [m.model, m.reasoning]), [["faux-1", false], ["faux-thinking", true]]);
+	const initial = { provider, model: row.models[1]!.model, thinking: "low" } as const;
+	const created = await call({ op: "create", workspace, name: "Draft", model: initial });
 	assert.equal(created.kind, "created");
 	const { session } = created;
 	await call({ op: "rename", session, name: "Review" });
@@ -45,7 +47,10 @@ it("manages a native session and keeps owner and agent submissions distinct", as
 	assert.equal(index.groups[0].sessions.find((row) => row.id === session)?.name, "Review");
 	await assert.rejects(call({ op: "archive", session: workspace }), /Session unavailable/);
 	assert.deepEqual(await call({ op: "models", workspace: session }), offered);
-	const model = { provider, model: "faux-thinking" };
+	const before = await call({ op: "view", session });
+	assert.equal(before.kind, "view");
+	assert.deepEqual(before.model, initial);
+	const model = { ...initial, thinking: "high" } as const;
 	await call({ op: "model", session, model });
 
 	const message: Command = { op: "send", session, text: "Review this", requestId: "one", images: [png] };

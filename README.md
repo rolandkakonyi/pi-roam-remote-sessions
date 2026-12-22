@@ -37,10 +37,15 @@ Pi keeps a verifier. **Revoke** on the granting Pi stops future requests.
 ## Use
 
 Expand a Pi and a project to open a conversation. Use **+** beside the Pi
-to select a project and model for a new session. The panel shows Markdown,
-code, tool activity and images. You can rename, archive, change models, send
-a follow-up, steer or stop a run. Attach up to four PNG, JPEG, GIF or WebP
-images (6 MiB total). Open the originating Pi for its other views and tools.
+to select a project and model for a new session. Each conversation has a local
+Pi address. Back, Forward and reload work across local and remote sessions.
+The address identifies the pairing and session, but grants no access.
+
+Use the model and thinking controls below the message field. The Pi name on
+the right opens **Rename**, **Archive** and **Close**. The conversation shows
+Markdown, code, tool activity and images. You can send a follow-up, steer
+or stop a run. Attach up to four PNG, JPEG, GIF or WebP images (6 MiB total).
+Open the originating Pi for its other views and tools.
 
 The sidebar polls for changes and reconnects automatically. When a Pi is
 offline, its actions are disabled. The local index keeps only project and
@@ -71,4 +76,6 @@ even though new delegated requests are blocked.
 
 Use Node.js 26.15.1 or later and OpenSSL with `req -addext` for the
 loopback HTTPS fixture. Run `npm ci --ignore-scripts`, `npm run check` and
-`npm test`. Tests use isolated Pis and a simulated model provider.
+`npm test`. Tests use isolated Pis and a simulated model provider. To include
+the navigation and composer test, set `PI_ROAM_BROWSER_TESTS=1` and
+`CHROMIUM_BIN` to the path of a Chromium executable when running `npm test`.

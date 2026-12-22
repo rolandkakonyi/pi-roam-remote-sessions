@@ -4,6 +4,7 @@ import {
 import { FileVaultKind } from "@earendil-works/pi-roam/v1/secrets";
 import { OneThing, thingServer } from "@earendil-works/pi-roam/v1/server";
 import { MAX_SECRET_VALUE_BYTES, Secrets, withSecret } from "@earendil-works/pi-roam/v1/server/secrets";
+import { PeerVault } from "./contract.ts";
 import { remoteSessions } from "./plugin.ts";
 
 type ServerContext = Ctx<PiRoamPrincipal>;
@@ -12,14 +13,6 @@ export interface Vault {
 	read(ctx: ServerContext): Promise<string | null>;
 	update(ctx: ServerContext, change: (value: string | null) => string): Promise<void>;
 }
-
-// The fixed thing owns the encrypted value. It exposes no data or operations.
-export const PeerVault = remoteSessions.thing("peers", {
-	version: 1,
-	seed: { name: "Remote Sessions", input: {} },
-	input: obj({}),
-	ticks: {},
-});
 
 // Only the opaque Secrets reference belongs in the plugin's store.
 const Binding = remoteSessions.document("binding", {

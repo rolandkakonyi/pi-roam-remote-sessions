@@ -1,6 +1,6 @@
-import { type Ctx, defineFacet, type PersonId, type PiRoamPrincipal } from "@earendil-works/pi-roam/v1";
-import { admitOwner, ServerRuntime, serveSelections, uuidv7 } from "@earendil-works/pi-roam/v1/server";
-import { type Outcome, Pairing, type Peer } from "./contract.ts";
+import { type Ctx, defineFacet, type PersonId, type PiRoamPrincipal, until } from "@earendil-works/pi-roam/v1";
+import { admitOwner, OneThing, ServerRuntime, serveSelections, uuidv7 } from "@earendil-works/pi-roam/v1/server";
+import { type Outcome, Pairing, type Peer, PeerVault } from "./contract.ts";
 import { delegated, delegationFor, serveDelegation } from "./delegation.ts";
 import { Invitations } from "./invitations.ts";
 import { isOwner, Peers, serveCache } from "./peers.ts";
@@ -59,13 +59,17 @@ export default defineFacet((host) => {
 			if (principal.kind !== "person") throw new Error("Pairing requires an owner.");
 			const owner = principal.person;
 			const runtime = self.registry(ServerRuntime);
+			const seed = self.get(OneThing, { kind: PeerVault.name });
 			return {
 				invite: async () => invitations.invite(owner),
 				cancel: async () => {
 					invitations.cancel(owner);
 					return null;
 				},
-				peers: (_, ctx) => peers.visible(owner, ctx),
+				peers: async (_, ctx) => ({
+					thing: await until(seed.thing, (id) => id !== "", ctx),
+					...await peers.visible(owner, ctx),
+				}),
 				mentions: ({ session }, ctx) => runtime.value.host.root(async (root) => {
 					const { outgoing } = await peers.visible(owner, root);
 					if (!outgoing.some((peer) => peer.delegation.some((rule) => rule.enabled))) return [];

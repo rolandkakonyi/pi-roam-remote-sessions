@@ -7,21 +7,15 @@ import {
 	Workspace,
 	type WorkspaceId,
 } from "@earendil-works/pi-roam/v1";
-import type { ModelChoice } from "@earendil-works/pi-roam/v1/harness";
 import { SessionModels } from "@earendil-works/pi-roam/v1/providers";
 import { AgentConversation, SessionControl, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import { imageParts } from "./image.ts";
-import type { Choice, Command, Reply } from "./protocol.ts";
+import type { Command, Reply } from "./protocol.ts";
 import { getAgent, readView } from "./read-view.ts";
 import { sessionIndex } from "./session-index.ts";
 
 type Context = Ctx<PiRoamPrincipal>;
 type Agent = { name: string; session: string };
-
-// Native pickers preserve the current thinking level, defaulting to medium on a first choice.
-function choice(model: Choice, thinking: ModelChoice["thinking"] = "medium"): ModelChoice {
-	return { provider: model.provider, model: model.model, thinking } as ModelChoice;
-}
 
 async function models(ctx: Context, server: Context, id: string): Promise<Reply> {
 	const { workspace, present, kind } = (await ctx.get(Workspace, { workspace: id as WorkspaceId })).info.value;
@@ -31,13 +25,7 @@ async function models(ctx: Context, server: Context, id: string): Promise<Reply>
 	// Only the server and worker may call list. It returns what these agents can use, not all providers.
 	const offered = await server.get(SessionModels, { workspace, agents });
 	await until(offered.complete, (complete) => complete, server);
-	const rows = await offered.list!({}, server);
-	return {
-		kind: "models",
-		models: rows.flatMap(({ provider, name: providerName, models }) =>
-			models.map(({ name, model }) => ({ provider, providerName, model, name })),
-		),
-	};
+	return { kind: "models", models: await offered.list!({}, server) };
 }
 
 async function conversationCommand(
@@ -52,7 +40,7 @@ async function conversationCommand(
 		const conversation = (await until(agent.main, (key) => key !== null, ctx))!;
 		if (command.op === "model") {
 			if (!agent.setModel) throw new Error("Cannot configure this session.");
-			await agent.setModel({ conversation, model: choice(command.model, agent.model.value?.thinking) }, ctx);
+			await agent.setModel({ conversation, model: command.model }, ctx);
 			return;
 		}
 		const chat = await ctx.get(AgentConversation, { session, conversation });
@@ -91,7 +79,7 @@ export async function execute(ctx: Context, command: Command, server: Context, a
 		case "create": {
 			const place = await ctx.get(Workspace, { workspace: command.workspace as WorkspaceId });
 			if (!place.makeWorkspace) throw new Error("Cannot create a session here.");
-			const input = command.model ? { model: choice(command.model) } : {};
+			const input = command.model ? { model: command.model } : {};
 			const { workspace } = await place.makeWorkspace({ kind: SessionWorkspace.name, name: command.name, input }, ctx);
 			return { kind: "created", session: workspace };
 		}

@@ -1,40 +1,55 @@
 import { Button, Heading, IconButton, Stack } from "@earendil-works/elanor-react";
+import type { WorkspaceId } from "@earendil-works/pi-roam/v1";
 import {
 	AddIcon,
 	ChevronRightIcon,
-	createPortal,
 	ErrorLine,
 	KeyboardArrowDownIcon,
 	PageConnection,
 	type PlainAccess,
+	plugin,
+	type RouteShape,
 	SettingsIcon,
 	SheetFrame,
 	useAction,
 	useHeld,
+	useLinks,
 	useMe,
-	useNarrowViewport,
+	usePageSlot,
 	useRegistry,
 	useSheet,
+	type ViewRoute,
 } from "@earendil-works/pi-roam/v1/web";
 import { SessionMark } from "@earendil-works/pi-roam/v1/web/sessions";
-import {
-	type CSSProperties,
-	type ReactNode,
-	type RefObject,
-	useCallback,
-	useEffect,
-	useLayoutEffect,
-	useRef,
-	useState,
-} from "react";
+import { TranscriptColumn } from "@earendil-works/pi-roam/v1/web/transcript";
+import { type CSSProperties, useCallback, useEffect, useState } from "react";
 import { type Outcome, Pairing, type Peer } from "./contract.ts";
 import { PairingSettings } from "./pairing.tsx";
+import { remoteSessions } from "./plugin.ts";
 import type { Command } from "./protocol.ts";
 import { RemotePanel } from "./remote-panel.tsx";
 import { type SidebarGroups, type SidebarState, updateSidebar } from "./sidebar.ts";
 
 type Api = PlainAccess<typeof Pairing>;
-type Target = { id: string; workspace: string; session?: string };
+type Target = { id: string; session?: string };
+
+export const sessionRoute: RouteShape<Target | undefined> = {
+	parse(segments) {
+		if (!segments.length) return { value: undefined, inner: [] };
+		const [kind, id, session] = segments;
+		if (!id || segments.some((part) => !/^[a-zA-Z0-9_-]{1,200}$/.test(part))) return undefined;
+		if (kind === "new" && segments.length === 2) return { value: { id }, inner: [] };
+		if (kind === "session" && session && segments.length === 3) return { value: { id, session }, inner: [] };
+		return undefined;
+	},
+	format(target) {
+		if (!target) return [];
+		return target.session ? ["session", target.id, target.session] : ["new", target.id];
+	},
+};
+
+// The routed view owns the active Pi's poll even when the sidebar is hidden.
+const Active = plugin(remoteSessions.name).pageSlot<(Target & SidebarState) | undefined>("active", { initial: undefined });
 
 // A fresh read on reconnect or return to the page. A late answer from the previous visit can't replace it.
 function usePoll(enabled: boolean, read: (current: () => boolean) => Promise<void>, delay: number) {
@@ -60,39 +75,41 @@ function usePoll(enabled: boolean, read: (current: () => boolean) => Promise<voi
 	return refresh;
 }
 
-export function RemoteRail() {
+export function RemoteRail({ root }: { root: WorkspaceId }) {
 	const me = useMe();
 	const owner = me?.kind === "person" && me.owner;
 	const hold = useHeld(Pairing, owner ? {} : undefined, []);
 	if (!owner || hold.kind === "loading") return null;
 	if (hold.kind !== "ready") return <ErrorLine text="Remote Sessions unavailable" />;
-	return <OwnerRail key={me.person} api={hold.held.plain} />;
+	return <OwnerRail root={root} key={me.person} api={hold.held.plain} />;
 }
 
-function OwnerRail({ api }: { api: Api }) {
-	const rail = useRef<HTMLDivElement>(null);
-	const sheet = useSheet();
-	const [target, setTarget] = useState<Target>();
+function useDirectory(api: Api, interval: number) {
 	const [peers, setPeers] = useState<Awaited<ReturnType<Api["peers"]>>>();
 	const { overlap, error } = useAction(api);
 	const connection = useRegistry(PageConnection);
 	const connected = connection === undefined || connection === "connected";
-	const settings = sheet.isOpen("settings");
-	const selected = sheet.isOpen("panel") ? target : undefined;
 	const load = useCallback(async (current: () => boolean) => {
 		const reply = await overlap((ctx) => api.peers({}, ctx));
 		if (current() && reply.kind === "done") setPeers(reply.value);
 	}, [api, overlap]);
-	const refresh = usePoll(connected, load, settings ? 5_000 : 30_000);
-	useEffect(() => {
-		if (selected && !peers?.outgoing.some((peer) => peer.id === selected.id)) sheet.close();
-	}, [peers, selected, sheet]);
+	const refresh = usePoll(connected, load, interval);
+	return { peers, connected, refresh, error };
+}
+
+function OwnerRail({ root, api }: { root: WorkspaceId; api: Api }) {
+	const links = useLinks();
+	const sheet = useSheet();
+	const [active] = usePageSlot(Active);
+	const settings = sheet.isOpen("settings");
+	const { peers, connected, refresh, error } = useDirectory(api, settings ? 5_000 : 30_000);
 	function show(next: Target) {
-		setTarget(next);
-		sheet.open("panel");
+		if (!peers) return;
+		links.open({ kind: "thing", workspace: root, thing: peers.thing },
+			{ kind: "piece", piece: sessionRoute.format(next) });
 	}
 	return (
-		<div ref={rail}>
+		<div>
 			<Stack direction="row" align="center" gap="auto">
 				<Heading level={3} size={6}>Remote sessions</Heading>
 				<IconButton hierarchy="tertiary" aria-label="Remote session settings" onClick={() => sheet.open("settings")}>
@@ -111,10 +128,8 @@ function OwnerRail({ api }: { api: Api }) {
 					api={api}
 					peer={peer}
 					connected={connected}
-					rail={rail}
-					selected={selected?.id === peer.id ? selected : undefined}
+					active={active?.id === peer.id ? active : undefined}
 					show={show}
-					close={sheet.close}
 				/>
 			))}
 			{settings && (
@@ -131,24 +146,19 @@ const line: CSSProperties = {
 };
 const label: CSSProperties = { overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", textAlign: "start", flex: 1 };
 
-function PeerRows({ api, peer, connected, rail, selected, show, close }: {
-	api: Api;
-	peer: Peer;
-	connected: boolean;
-	rail: RefObject<HTMLDivElement | null>;
-	selected: Target | undefined;
-	show: (target: Target) => void;
-	close: () => void;
-}) {
+function usePeer(api: Api, peer: Peer, poll: boolean) {
 	const { id } = peer;
-	const [expanded, setExpanded] = useState(true);
 	const [state, setState] = useState<SidebarState>({ online: false, groups: peer.groups });
+	const [checked, setChecked] = useState(false);
 	const [revoked, setRevoked] = useState(false);
 	const { overlap } = useAction(api);
 	const call = useCallback(async (command: Command): Promise<Outcome> => {
 		const reply = await overlap((ctx) => api.call({ id, command }, ctx));
 		const result: Outcome = reply.kind === "done" ? reply.value : { kind: "offline", message: "Connection lost." };
-		if (result.kind === "revoked") setRevoked(true);
+		if (result.kind === "revoked") {
+			setRevoked(true);
+			setState(updateSidebar(undefined, { kind: "revoked" }));
+		}
 		if (result.kind === "offline" && command.op !== "index") {
 			setState((previous) => updateSidebar(previous, { kind: "offline" }));
 		}
@@ -156,14 +166,78 @@ function PeerRows({ api, peer, connected, rail, selected, show, close }: {
 	}, [api, id, overlap]);
 	const read = useCallback(async (current: () => boolean) => {
 		const result = await call({ op: "index" });
-		if (current()) setState((previous) => updateSidebar(previous, result.kind === "index" ? result : { kind: "offline" }));
+		if (current() && result.kind !== "revoked") {
+			setState((previous) => updateSidebar(previous, result.kind === "index" ? result : { kind: "offline" }));
+			setChecked(true);
+		}
 	}, [call]);
-	const refresh = usePoll(connected && !revoked, read, 10_000);
+	const refresh = usePoll(poll && !revoked, read, 10_000);
+	return { state, checked, revoked, refresh, call };
+}
+
+export function RemoteScreen({ route, workspace }: { route: ViewRoute<Target | undefined>; workspace: WorkspaceId }) {
+	const me = useMe();
+	const owner = me?.kind === "person" && me.owner;
+	const hold = useHeld(Pairing, owner ? {} : undefined, []);
+	if (!owner || hold.kind === "failed") return <ErrorLine text="Remote Sessions unavailable." />;
+	if (hold.kind !== "ready") return null;
+	return <OwnerScreen key={`${me.person}:${route.value?.id ?? ""}`} api={hold.held.plain} route={route} workspace={workspace} />;
+}
+
+function OwnerScreen({ api, route, workspace }: {
+	api: Api;
+	route: ViewRoute<Target | undefined>;
+	workspace: WorkspaceId;
+}) {
+	const links = useLinks();
+	const target = route.value;
+	const { peers, connected, refresh, error } = useDirectory(api, target ? 30_000 : 5_000);
+	if (!peers) return error ? <ErrorLine text="Could not load paired Pis." /> : null;
+	if (!target) return (
+		<TranscriptColumn>
+			<PairingSettings api={api} outgoing={peers.outgoing} incoming={peers.incoming} refresh={refresh} />
+		</TranscriptColumn>
+	);
+	const peer = peers.outgoing.find((row) => row.id === target.id);
+	if (!peer) return <ErrorLine text="Pairing unavailable." />;
+	return <ActivePanel key={peer.id} peer={peer} api={api} connected={connected} session={target.session}
+		open={(session) => route.replace({ id: peer.id, session })}
+		close={() => links.replace({ kind: "workspace", workspace })} />;
+}
+
+function ActivePanel({ api, peer, connected, session, open, close }: {
+	api: Api;
+	peer: Peer;
+	connected: boolean;
+	session?: string;
+	open: (session: string) => void;
+	close: () => void;
+}) {
+	const { state, checked, revoked, call, refresh } = usePeer(api, peer, connected);
+	const [, setActive] = usePageSlot(Active);
 	useEffect(() => {
-		if (revoked && selected) close();
-	}, [revoked, selected, close]);
-	const online = connected && !revoked && state.online;
-	const groups = revoked ? [] : state.groups;
+		setActive({ id: peer.id, session, ...state });
+		return () => setActive(undefined);
+	}, [setActive, peer.id, session, state]);
+	if (revoked) return <ErrorLine text="Pairing revoked." />;
+	if (!checked) return null;
+	return <RemotePanel key={session ?? ""} peer={peer} groups={state.groups} session={session}
+		online={connected && state.online} call={call}
+		refresh={refresh} close={close} open={open} />;
+}
+
+function PeerRows({ api, peer, connected, active, show }: {
+	api: Api;
+	peer: Peer;
+	connected: boolean;
+	active?: Target & SidebarState;
+	show: (target: Target) => void;
+}) {
+	const { id } = peer;
+	const [expanded, setExpanded] = useState(true);
+	const { state, revoked } = usePeer(api, peer, connected && !active);
+	const online = connected && !revoked && (active ?? state).online;
+	const groups = revoked ? [] : (active ?? state).groups;
 	const status = revoked ? "Revoked" : online ? "Online" : "Offline";
 	return (
 		<>
@@ -178,27 +252,17 @@ function PeerRows({ api, peer, connected, rail, selected, show, close }: {
 				</Button>
 				<IconButton
 					hierarchy="tertiary" aria-label={`New session on ${peer.name}`} disabled={!online}
-					onClick={() => show({ id, workspace: groups[0]?.id ?? "" })}
+					onClick={() => show({ id })}
 				>
 					<AddIcon />
 				</IconButton>
 			</Stack>
 			{expanded && groups.map((group) => (
 				<Group
-					key={group.id} group={group} online={online} selected={selected?.session}
-					open={(session) => show({ id, workspace: group.id, session })}
+					key={group.id} group={group} online={online} selected={active?.session}
+					open={(session) => show({ id, session })}
 				/>
 			))}
-			{selected && !revoked && (
-				<PanelHost rail={rail} title={peer.name} close={close}>
-					<RemotePanel
-						key={selected.session ?? ""}
-						peer={peer} groups={groups} session={selected.session} workspace={selected.workspace}
-						online={online} call={call} refresh={refresh} close={close}
-						open={(session) => show({ ...selected, session })}
-					/>
-				</PanelHost>
-			)}
 		</>
 	);
 }
@@ -236,48 +300,5 @@ function Group({ group, online, selected, open }: {
 				</Button>
 			))}
 		</div>
-	);
-}
-
-// A sheet follows Back and local navigation. Leave the desktop rail active; use Pi's full drawer on phones.
-function PanelHost({ children, rail, title, close }: {
-	children: ReactNode;
-	rail: RefObject<HTMLDivElement | null>;
-	title: string;
-	close: () => void;
-}) {
-	const narrow = useNarrowViewport();
-	const panel = useRef<HTMLDivElement>(null);
-	useLayoutEffect(() => {
-		const host = panel.current;
-		const section = rail.current;
-		if (!host || !section || narrow) return;
-		// The section itself is hidden when collapsed. The enclosing sidebar still tracks the splitter.
-		const sidebar = section.closest("aside") ?? section;
-		const place = () => {
-			const { left, right, top } = sidebar.getBoundingClientRect();
-			const start = left < window.innerWidth / 2;
-			host.style.left = start ? `${right}px` : "0";
-			host.style.right = start ? "0" : `${window.innerWidth - left}px`;
-			host.style.top = sidebar === section || top === 0 ? "var(--semantic-dimension-size-large)" : `${top}px`;
-		};
-		place();
-		const observer = new ResizeObserver(place);
-		observer.observe(sidebar);
-		return () => observer.disconnect();
-	}, [narrow, rail]);
-	const content = <div style={{ position: "relative", height: "100%", overflow: "hidden" }}>{children}</div>;
-	if (narrow) return <SheetFrame title={title} onClose={close}>{content}</SheetFrame>;
-	return createPortal(
-		<div
-			ref={panel} role="region" aria-label={title}
-			style={{ position: "fixed", bottom: 0, background: "var(--semantic-color-background-canvas)" }}
-			onKeyDown={(event) => {
-				if (event.key === "Escape" && !event.defaultPrevented && !event.nativeEvent.isComposing) close();
-			}}
-		>
-			{content}
-		</div>,
-		document.body,
 	);
 }

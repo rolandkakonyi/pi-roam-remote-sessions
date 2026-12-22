@@ -9,10 +9,14 @@ import { join } from "node:path";
 import { it, type TestContext } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { getCACertificates, setDefaultCACertificates } from "node:tls";
-import { BACKGROUND_CONTEXT as context, type SessionId } from "@earendil-works/pi-roam/v1";
+import { BACKGROUND_CONTEXT as context, type SessionId, SIGN_IN_STORAGE } from "@earendil-works/pi-roam/v1";
 import { makeWorkspace, Things } from "@earendil-works/pi-roam/v1/server";
+import { SignIns } from "@earendil-works/pi-roam/v1/server/sign-in";
+import type { ModelId } from "@earendil-works/pi-roam/v1/providers";
 import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
-import { owner, person, TEST_MODEL_PROVIDER, testModelProvider, type TestServer, thingsStore } from "@earendil-works/pi-roam/v1/testing";
+import {
+	BROWSER_SKIP, Browser, DESKTOP, owner, person, TEST_MODEL_PROVIDER, testModelProvider, type TestServer, thingsStore,
+} from "@earendil-works/pi-roam/v1/testing";
 import { Pairing } from "../contract.ts";
 import { Delegation } from "../delegation-contract.ts";
 import { httpsOrigin } from "../transport.ts";
@@ -98,8 +102,11 @@ it("pairs real Pis one way, keeps metadata through a restart, reconnects and hon
 		workspace: (await thingsStore(remote.pi.host, context)).pi,
 		by: await owner(remote.pi, context), script: ["Remote response"],
 	}, context);
+	const offered = await pairing.call({ id, command: { op: "models", workspace } }, context);
+	assert.equal(offered.kind, "models");
+	const model = { provider, model: offered.models[0]!.models[0]!.model, thinking: "medium" } as const;
 	const made = await pairing.call({
-		id, command: { op: "create", workspace, name: "Remote only", model: { provider, model: "faux-1" } },
+		id, command: { op: "create", workspace, name: "Remote only", model },
 	}, context);
 	assert.equal(made.kind, "created");
 	const refreshed = await pairing.call({ id, command: { op: "index" } }, context);
@@ -137,6 +144,7 @@ it("pairs real Pis one way, keeps metadata through a restart, reconnects and hon
 	}
 	const view = await pairing.call({ id, command: { op: "view", session: made.session } }, context);
 	assert.equal(view.kind, "view");
+	assert.deepEqual(view.model, model);
 	assert.ok(view.entries.some((line) => line.text === "Remote response"));
 	await person(local, { name: "Reader", role: "viewer", in: [session] }, context);
 	assert.equal(await available(), false);
@@ -161,4 +169,92 @@ it("pairs real Pis one way, keeps metadata through a restart, reconnects and hon
 	assert.deepEqual((await resumed.peers({}, context)).outgoing, []);
 	resumed.release();
 	granting.release();
+});
+
+it("navigates between local and remote sessions in Coding history", { skip: BROWSER_SKIP, timeout: 45_000 }, async (t) => {
+	const remote = await destination(t);
+	const local = await isolatedPi(t, [TEST_MODEL_PROVIDER]);
+	const principal = await owner(local, context);
+	const { pi } = await thingsStore(local.host, context);
+	const provider = await testModelProvider(local, { workspace: pi, by: principal, script: ["OK"] }, context);
+	const localSession = await local.host.root(async (root) => {
+		const { workspace } = await makeWorkspace(await root.get(Things, {}), SessionWorkspace, {
+			workspace: pi, name: "Local review", by: { kind: "person", person: principal.person },
+			input: { model: { provider, model: "faux-thinking" as ModelId, thinking: "medium" } },
+		}, root);
+		return workspace;
+	}, context);
+	const granting = await (await asOwner(remote.pi)).get(Pairing, {}, context);
+	const { code } = await granting.invite({}, context);
+	const pairing = await (await asOwner(local)).get(Pairing, {}, context);
+	await pairing.connect({ origin: remote.origin, code, name: "Studio", label: "Desk" }, context);
+	const { id } = (await pairing.peers({}, context)).outgoing[0]!;
+	const { pi: workspace } = await thingsStore(remote.pi.host, context);
+	await testModelProvider(remote.pi, { workspace, by: await owner(remote.pi, context), script: ["Acknowledged"] }, context);
+	const offer = await pairing.call({ id, command: { op: "models", workspace } }, context);
+	assert.equal(offer.kind, "models");
+	const row = offer.models[0]!;
+	const model = { provider: row.provider, model: row.models[1]!.model, thinking: "medium" } as const;
+	for (const name of ["Alpha", "Beta"]) {
+		const result = await pairing.call({ id, command: { op: "create", workspace, name, model } }, context);
+		assert.equal(result.kind, "created");
+	}
+	const { token } = await local.host.root(async (root) => (await root.get(SignIns, {})).issue({
+		person: principal.person, name: principal.name, provider: "test", subject: principal.person,
+		label: "test", kind: "browser",
+	}, root), context);
+	const browser = await Browser.start();
+	t.after(() => browser.close());
+	await browser.size(DESKTOP);
+	const origin = `http://127.0.0.1:${local.port}`;
+	await browser.open(origin + "/_pi-roam/signed-in");
+	await browser.evaluate(`localStorage.setItem(${JSON.stringify(SIGN_IN_STORAGE)}, ${JSON.stringify(token)})`);
+	await browser.open(`${origin}/w/${pi}/${localSession}?app=pi.coding.app`);
+	const localField = "[data-coding-session] [data-message]";
+	const panel = 'section[aria-label="Remote session"]';
+	const remoteRow = (name: string) => `aside button[title^="${name} · "]`;
+	const visible = (selector: string) => browser.wait(`document.querySelector(${JSON.stringify(selector)})`);
+	await visible(localField);
+	const localBox = await browser.box(localField);
+	const initial = await browser.evaluate("location.href");
+	await browser.click(remoteRow("Alpha"));
+	await visible(panel + " [data-providers-model-trigger]");
+	const remoteField = panel + ' [contenteditable="true"]';
+	const remoteBox = await browser.box(remoteField);
+	assert.equal(remoteBox.width, localBox.width);
+	assert.equal(remoteBox.height, localBox.height);
+	const first = await browser.evaluate("location.href");
+	assert.notEqual(first, initial);
+	await browser.click(remoteRow("Beta"));
+	await visible(remoteRow("Beta") + '[aria-current="page"]');
+	assert.notEqual(await browser.evaluate("location.href"), first);
+	await browser.click(`aside [data-coding-row="${localSession}"]`);
+	await visible(localField);
+	await browser.wait(`!document.querySelector('${panel}')`);
+	await browser.back();
+	await visible(remoteRow("Beta") + '[aria-current="page"]');
+	await browser.back();
+	await visible(remoteRow("Alpha") + '[aria-current="page"]');
+	await browser.forward();
+	await visible(remoteRow("Beta") + '[aria-current="page"]');
+	await browser.reload();
+	await visible(panel + " [data-providers-model-trigger]");
+	await visible(remoteRow("Beta") + '[aria-current="page"]');
+	await browser.click(panel + " [data-providers-thinking]");
+	await browser.click('[data-providers-level="high"]');
+	await browser.wait(`document.querySelector('[data-providers-thinking]')?.innerText.includes("high")`);
+	await browser.type(remoteField, "Say OK");
+	await browser.enter();
+	await browser.wait(`document.querySelector('${panel}')?.innerText.includes("Acknowledged")`);
+	await browser.click('[aria-label="New session on Studio"]');
+	await browser.type('[aria-label="Session name"]', "Gamma");
+	await browser.click(panel + " [data-providers-model-trigger]");
+	await browser.click('[data-providers-model="faux-thinking"]');
+	await browser.click(panel + ' button[type="submit"]');
+	await visible(remoteRow("Gamma") + '[aria-current="page"]');
+	await browser.click('[aria-label="Session actions on Studio"]');
+	await browser.click('[role="menuitem"]');
+	await visible(panel + ' [aria-label="Session name"]');
+	assert.equal(await browser.evaluate(`document.querySelector('${panel} [aria-label="Session name"]').value`), "Gamma");
+	assert.deepEqual(browser.errors, []);
 });

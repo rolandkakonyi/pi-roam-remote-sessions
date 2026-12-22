@@ -1,21 +1,12 @@
-import { type FacetSelf, type SessionId, Translations } from "@earendil-works/pi-roam/v1";
+import { type FacetSelf, type SessionId } from "@earendil-works/pi-roam/v1";
 import { LABEL_MAX, rankLabel } from "@earendil-works/pi-roam/v1/mentions";
 import { ForumIcon, useAction, useHeld, useMe } from "@earendil-works/pi-roam/v1/web";
 import { byRank, mentionType, type SourceItem, type SourceProps } from "@earendil-works/pi-roam/v1/web/mentions";
 import { useEffect, useLayoutEffect, useState } from "react";
-import { Pairing, type Peer } from "./contract.ts";
+import { messages, Pairing, type Peer } from "./contract.ts";
 import { RemoteMention, type RemoteSubject } from "./mention.ts";
-import { remoteSessions } from "./plugin.ts";
-
-const messages = remoteSessions.messages({
-	en: {
-		title: "Remote sessions",
-		description: (peer: string, session: string) => `Remote session · peer ${peer} · session ${session}`,
-	},
-}, "mentions");
 
 export function registerMentions(self: FacetSelf): void {
-	self.contribute(Translations, messages.translations);
 	mentionType(self, RemoteMention, {
 		title: messages.message("title"),
 		icon: ForumIcon,

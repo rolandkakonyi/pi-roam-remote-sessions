@@ -5,7 +5,8 @@ import { OneThing } from "@earendil-works/pi-roam/v1/server";
 import { MAX_SECRET_VALUE_BYTES, Secrets } from "@earendil-works/pi-roam/v1/server/secrets";
 import { builtInPlugin, owner, testPlugin } from "@earendil-works/pi-roam/v1/testing";
 import { remoteSessions } from "../plugin.ts";
-import { PeerVault, serveVault, type Vault } from "../vault.ts";
+import { PeerVault } from "../contract.ts";
+import { serveVault, type Vault } from "../vault.ts";
 
 it("serializes peer updates and refuses to replace unreadable data", async (t) => {
 	let vault: Vault;
