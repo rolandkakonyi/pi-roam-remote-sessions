@@ -1,0 +1,11 @@
+{
+	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+	"name": "rolandkakonyi.remotes",
+	"version": "0.1.0",
+	"title": "Remote Sessions",
+	"description": "List and manage sessions on other Pi Roam servers from the Coding sidebar.",
+	"requires": [
+		"pi.coding",
+		"pi.sessions"
+	]
+}
