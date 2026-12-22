@@ -1,0 +1,422 @@
+import { CodeBlock, imageLinks, Markdown, type MarkdownComponents } from "@earendil-works/elanor-markdown/react";
+import { Button, Chip, Composer, type ComposerValue, Dropdown, ImageViewer, Input, Message } from "@earendil-works/elanor-react";
+import { usePopup } from "@earendil-works/pi-roam/v1/web";
+import { type CSSProperties, memo, useEffect, useLayoutEffect, useRef, useState } from "react";
+import type { Outcome, Peer } from "./contract.ts";
+import type { Choice, Command, Line } from "./protocol.ts";
+import type { SidebarGroups } from "./sidebar.ts";
+
+type Props = {
+	peer: Peer;
+	groups: SidebarGroups;
+	session?: string;
+	workspace: string;
+	online: boolean;
+	call: (command: Command) => Promise<Outcome>;
+	open: (session: string) => void;
+	close: () => void;
+	refresh: () => void;
+};
+
+type View = Extract<Outcome, { kind: "view" }>;
+type Models = Extract<Outcome, { kind: "models" }>["models"];
+type Picture = NonNullable<Line["images"]>[number];
+const formats = ["image/png", "image/jpeg", "image/gif", "image/webp"];
+const row: CSSProperties = { display: "flex", alignItems: "center", flexWrap: "wrap", gap: 8 };
+const column: CSSProperties = { width: "100%", maxWidth: "48rem", marginInline: "auto", padding: 12 };
+const quiet: CSSProperties = { color: "var(--semantic-color-text-secondary)", font: "var(--semantic-typography-ui-secondary)" };
+const truncate: CSSProperties = { overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" };
+const createForm: CSSProperties = {
+	...column, display: "grid", gap: 12, gridTemplateColumns: "minmax(0, 1fr)", maxWidth: "26rem", marginBlock: "auto",
+};
+
+function Picker({ label, items, value, disabled, pick }: {
+	label: string;
+	items: { label: string; value: string }[];
+	value: string;
+	disabled: boolean;
+	pick: (value: string) => void;
+}) {
+	const popup = usePopup();
+	return (
+		<Dropdown.Root<string> items={items} value={value} disabled={disabled} open={popup.open}
+			onOpenChange={popup.onOpenChange} onValueChange={(next) => next !== null && next !== value && pick(next)}>
+			<Dropdown.Trigger aria-label={label} density="compact" style={{ maxWidth: "100%" }}>
+				<Dropdown.Value /><Dropdown.Icon />
+			</Dropdown.Trigger>
+			<Dropdown.Portal>
+				<Dropdown.Positioner>
+					<Dropdown.Popup>
+						<Dropdown.List>
+							{items.map((item) => (
+								<Dropdown.Item key={item.value} value={item.value}>
+									<Dropdown.ItemText>{item.label}</Dropdown.ItemText><Dropdown.ItemIndicator />
+								</Dropdown.Item>
+							))}
+						</Dropdown.List>
+					</Dropdown.Popup>
+				</Dropdown.Positioner>
+			</Dropdown.Portal>
+		</Dropdown.Root>
+	);
+}
+
+function readPicture(file: File): Promise<Picture & { size: number }> {
+	return new Promise((resolve, reject) => {
+		const reader = new FileReader();
+		reader.onload = () => resolve({ size: file.size, mimeType: file.type, data: String(reader.result).split(",")[1] });
+		reader.onerror = reject;
+		reader.readAsDataURL(file);
+	});
+}
+
+function Pictures({ images }: { images: Picture[] }) {
+	const [handle] = useState(() => ImageViewer.createHandle());
+	return (
+		<div style={row}>
+			{images.map(({ mimeType, data }, index) => {
+				if (!formats.includes(mimeType)) return null;
+				const src = `data:${mimeType};base64,${data}`;
+				const alt = `Image ${index + 1}`;
+				return (
+					<button type="button" key={index} style={{ border: 0, background: "none", padding: 0, cursor: "zoom-in" }}
+						onClick={({ currentTarget }) => {
+							const image = currentTarget.querySelector("img");
+							if (!image?.naturalWidth) return;
+							const picture = { src, alt, width: image.naturalWidth, height: image.naturalHeight };
+							handle.open({ pictures: [picture], index: 0 }, currentTarget);
+						}}>
+						<img alt={alt} loading="lazy" src={src} style={{ maxWidth: "100%", maxHeight: 180, borderRadius: 8 }} />
+					</button>
+				);
+			})}
+			<ImageViewer.Root handle={handle}>
+				<ImageViewer.Popup zoom={{}}><ImageViewer.Picture /><ImageViewer.Close /></ImageViewer.Popup>
+			</ImageViewer.Root>
+		</div>
+	);
+}
+
+// Keep Elanor’s checked links and escaped HTML. Only explicit raster attachments load as images.
+const markdown: Partial<MarkdownComponents> = {
+	...imageLinks,
+	diagram: ({ source }) => <CodeBlock code={source} language="mermaid" open={false} />,
+};
+
+const Entry = memo(function Entry({ role, text, pending, images }: Line) {
+	const pictures = images?.length ? <Pictures images={images} /> : null;
+	if (role === "user") return (
+		<Message.Root align="end" aria-label="User" pending={pending}>
+			<Message.Bubble>{pictures}<Message.Text>{text}</Message.Text></Message.Bubble>
+			{pending && <Message.Footer>Queued</Message.Footer>}
+		</Message.Root>
+	);
+	if (role === "assistant") return (
+		<div>
+			<Markdown text={text} writing={pending} components={markdown} breaks />
+			{pictures}
+		</div>
+	);
+	return <div style={quiet}>{role === "tool" && <strong>Tool · </strong>}{text}{pictures}</div>;
+});
+
+// A fresh page replaces the stream and queue (synthetic IDs), not the earlier pages the reader loaded.
+function latest(previous: View | undefined, page: View): View {
+	const first = page.entries.find((line) => line.id > 0);
+	if (!previous || !first || !page.more) return page;
+	const overlap = previous.entries.findIndex((line) => line.id === first.id);
+	if (overlap < 0) return page;
+	return { ...page, more: previous.more, entries: [...previous.entries.slice(0, overlap), ...page.entries] };
+}
+
+function failure(): Outcome {
+	return { kind: "offline", message: "Could not reach the remote Pi." };
+}
+
+function useView({ session, call, online }: Props) {
+	const [view, setView] = useState<View>();
+	const [error, setError] = useState("");
+	const [revision, setRevision] = useState(0);
+	useEffect(() => {
+		if (!session || !online) return;
+		let active = true;
+		let timer: number;
+		async function poll() {
+			if (document.hidden) return;
+			const result = await call({ op: "view", session: session! }).catch(failure);
+			if (!active) return;
+			if (result.kind === "view") setView((previous) => latest(previous, result));
+			setError("message" in result ? result.message : "");
+			if (result.kind !== "revoked") {
+				timer = window.setTimeout(poll, result.kind === "view" ? result.working ? 1000 : 5000 : 15000);
+			}
+		}
+		const resume = () => setRevision((n) => n + 1);
+		document.addEventListener("visibilitychange", resume);
+		void poll();
+		return () => {
+			active = false;
+			window.clearTimeout(timer);
+			document.removeEventListener("visibilitychange", resume);
+		};
+	}, [session, call, online, revision]);
+	return { view, error, reload: () => setRevision((n) => n + 1), setView };
+}
+
+function Transcript({ view, loading, disabled, older }: {
+	view?: View;
+	loading: boolean;
+	disabled: boolean;
+	older: (before: number) => void;
+}) {
+	const scroll = useRef<HTMLDivElement>(null);
+	const follow = useRef(true);
+	const anchor = useRef<number>(0);
+	const first = view?.entries.find((line) => line.id > 0)?.id;
+	useLayoutEffect(() => {
+		const box = scroll.current!;
+		const observer = new ResizeObserver(() => {
+			if (follow.current) box.scrollTop = box.scrollHeight;
+		});
+		observer.observe(box);
+		observer.observe(box.firstElementChild!);
+		return () => observer.disconnect();
+	}, []);
+	useLayoutEffect(() => {
+		const box = scroll.current!;
+		if (loading) return;
+		if (anchor.current) box.scrollTop = box.scrollHeight - anchor.current;
+		anchor.current = 0;
+	}, [loading]);
+	return (
+		<div ref={scroll} style={{ overflowY: "auto", overflowAnchor: "none", flex: 1 }} onScroll={({ currentTarget: box }) => {
+			follow.current = box.scrollHeight - box.clientHeight - box.scrollTop < 32;
+		}}>
+			<div style={{ ...column, display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: 16,
+				userSelect: "text", WebkitUserSelect: "text", overflowWrap: "anywhere" }}>
+				{view?.more && first && (
+					<Button hierarchy="tertiary" pending={loading} disabled={disabled} onClick={() => {
+						const box = scroll.current!;
+						follow.current = false;
+						anchor.current = box.scrollHeight - box.scrollTop;
+						older(first);
+					}}>Load earlier messages</Button>
+				)}
+				{view?.entries.map((line) => <Entry key={line.id} {...line} />)}
+				{!view && !disabled && <div style={quiet}>Loading conversation…</div>}
+				{view && !view.entries.length && !view.working && <div style={quiet}>Send a message to start the conversation.</div>}
+				{view?.working && <div role="status" style={quiet}>Working…</div>}
+			</div>
+		</div>
+	);
+}
+
+function Prompt({ working, disabled, send, stop }: {
+	working: boolean;
+	disabled: boolean;
+	send: (content: Omit<Extract<Command, { op: "send" }>, "op" | "session">) => Promise<boolean>;
+	stop: () => void;
+}) {
+	const [draft, setDraft] = useState<ComposerValue>([]);
+	const [pictures, setPictures] = useState<(Picture & { size: number })[]>([]);
+	const [reading, setReading] = useState(false);
+	const [error, setError] = useState("");
+	const [whenBusy, setWhenBusy] = useState<"followUp" | "steer">("followUp");
+	const request = useRef<string | undefined>(undefined);
+	function edit(value: ComposerValue) {
+		request.current = undefined;
+		setDraft(value);
+		setError("");
+	}
+	async function attach(files: File[]) {
+		const bytes = [...pictures, ...files].reduce((total, file) => total + file.size, 0);
+		if (files.some((file) => !formats.includes(file.type)) || files.length + pictures.length > 4 || bytes > 6 * 1024 * 1024) {
+			setError("Attach up to four PNG, JPEG, GIF or WebP images, 6 MiB total.");
+			return;
+		}
+		setReading(true);
+		try {
+			setPictures([...pictures, ...await Promise.all(files.map(readPicture))]);
+			edit(draft);
+		} catch {
+			setError("Could not read the selected images.");
+		} finally {
+			setReading(false);
+		}
+	}
+	async function submit(value: ComposerValue) {
+		const text = value.join("");
+		if (disabled || reading || (!text.trim() && !pictures.length)) return;
+		// Reuse the request ID for a retry if the reply was lost but the draft is unchanged.
+		request.current ??= crypto.randomUUID();
+		const images = pictures.map(({ mimeType, data }) => ({ mimeType, data }));
+		if (await send({ text, requestId: request.current, images, whenBusy })) {
+			edit([]);
+			setPictures([]);
+			setWhenBusy("followUp");
+		}
+	}
+	return (
+		<Composer.Root value={draft} toText={(value) => value.join("")} onValueChange={edit}
+			onAttach={attach} onSubmit={submit} readOnly={disabled || reading}>
+			<Composer.Panel>
+				{error && <div role="alert">{error}</div>}
+				{pictures.length > 0 && <div style={row}>{pictures.map(({ mimeType, data }, index) => (
+					<Chip.Root key={index}>
+						<img alt={`Image ${index + 1}`} height={20} src={`data:${mimeType};base64,${data}`} />
+						<Chip.Remove aria-label={`Remove image ${index + 1}`} disabled={disabled || reading} onClick={() => {
+							setPictures(pictures.filter((_, n) => n !== index));
+							edit(draft);
+						}} />
+					</Chip.Root>
+				))}</div>}
+				<Composer.InputGroup>
+					<Composer.Prompt aria-label="Message" placeholder="Message Pi…" maxRows={7} />
+					<Composer.Controls>
+						<Composer.Attach multiple accept={formats.join(",")} aria-label="Attach images" />
+						<div style={{ flex: 1 }} />
+						{working && <Picker label="Send while working" value={whenBusy} disabled={disabled}
+							items={[{ value: "followUp", label: "Follow up" }, { value: "steer", label: "Steer" }]}
+							pick={(next) => {
+								setWhenBusy(next === "steer" ? "steer" : "followUp");
+								request.current = undefined;
+							}} />}
+						{working && <Composer.Stop disabled={disabled} onClick={stop} />}
+						<Composer.Submit disabled={!draft.join("").trim() && !pictures.length} />
+					</Composer.Controls>
+				</Composer.InputGroup>
+			</Composer.Panel>
+		</Composer.Root>
+	);
+}
+
+export function RemotePanel(props: Props) {
+	const { peer, groups, session, online, call, open, close, refresh } = props;
+	const [project, setProject] = useState(props.workspace);
+	const group = session ? groups.find((item) => item.sessions.some((row) => row.id === session))
+		: groups.find((item) => item.id === project);
+	const current = group?.sessions.find((item) => item.id === session);
+	const [name, setName] = useState("");
+	const [editing, setEditing] = useState<"rename" | "archive">();
+	const [model, setModel] = useState<Choice>();
+	const [models, setModels] = useState<Models | null>();
+	const [retryModels, setRetryModels] = useState(0);
+	const [pending, setPending] = useState<Command["op"]>();
+	const [error, setError] = useState("");
+	const { view, error: viewError, setView, reload } = useView(props);
+	const workspace = session ?? group?.id;
+	const disabled = !online || !!pending;
+	const mounted = useRef(true);
+	useEffect(() => {
+		mounted.current = true;
+		return () => { mounted.current = false; };
+	}, []);
+	useEffect(() => {
+		setModels(undefined);
+		if (!online || workspace === undefined) return;
+		let active = true;
+		call({ op: "models", workspace }).catch(failure).then((result) => {
+			if (active) setModels(result.kind === "models" ? result.models : null);
+		});
+		return () => { active = false; };
+	}, [online, workspace, call, retryModels]);
+
+	async function run(command: Command) {
+		if (disabled) return false;
+		setPending(command.op);
+		setError("");
+		const result = await call(command).catch(failure);
+		if (!mounted.current) return false;
+		setPending(undefined);
+		if ("message" in result) {
+			setError(result.message);
+			return false;
+		}
+		if (result.kind === "view" && command.op === "view") {
+			setView((previous) => previous && previous.entries[0]?.id === command.before
+				? { ...previous, more: result.more, entries: [...result.entries, ...previous.entries] } : previous);
+			return true;
+		}
+		refresh();
+		if (result.kind === "created") open(result.session);
+		else if (command.op === "archive") close();
+		else {
+			setEditing(undefined);
+			reload();
+		}
+		return true;
+	}
+
+	const selected = session ? view?.model : model;
+	const index = models?.findIndex((item) => item.provider === selected?.provider && item.model === selected.model) ?? -1;
+	const items = models?.map((item, i) => ({ label: `${item.name} · ${item.providerName}`, value: String(i) })) ?? [];
+	if (!session || index < 0) items.unshift({ value: "-1", label: selected?.model ?? "Default model" });
+	const picker = models === null ? (
+		<Button hierarchy="tertiary" onClick={() => setRetryModels((n) => n + 1)}>Retry loading models</Button>
+	) : <Picker label="Model" value={String(index)} items={items}
+		disabled={disabled || !models?.length || (!!session && !view)} pick={(value) => {
+			const item = models?.[Number(value)];
+			if (!item) return setModel(undefined);
+			const choice = { model: item.model, provider: item.provider };
+			if (session) void run({ op: "model", session, model: choice });
+			else setModel(choice);
+		}} />;
+	const issue = !online ? "Remote Pi is offline." : error || viewError;
+	return (
+		<section aria-label="Remote session" style={{ display: "flex", flexDirection: "column", width: "100%", height: "100%",
+			background: "var(--semantic-color-background-canvas)", overflow: "hidden" }}>
+			<header style={{ ...row, padding: "8px 12px", borderBottom: "1px solid var(--semantic-color-border-secondary)" }}>
+				<div style={{ flex: "1 1 8rem", minWidth: 0 }}>
+					<div style={{ ...quiet, ...truncate }}>{peer.name}{group && ` · ${group.name}`}</div>
+					<div style={truncate}><strong>{session ? current?.name ?? "Remote session" : "New session"}</strong></div>
+				</div>
+				{session && !editing && <>
+					<Button hierarchy="tertiary" disabled={disabled} onClick={() => {
+						setName(current?.name ?? "");
+						setEditing("rename");
+					}}>Rename</Button>
+					<Button hierarchy="tertiary" disabled={disabled} onClick={() => setEditing("archive")}>Archive</Button>
+				</>}
+				<Button hierarchy="secondary" onClick={close}>Close</Button>
+			</header>
+			{issue && <div role="alert" style={{ ...column, ...row, color: "var(--semantic-color-text-negative)" }}>
+				{issue}
+				<Button hierarchy="tertiary" onClick={() => { setError(""); refresh(); reload(); }}>Refresh</Button>
+			</div>}
+			{session && editing === "archive" && <div style={{ ...column, ...row }}>
+				<strong>Archive this session on {peer.name}?</strong>
+				<Button semantic="negative" disabled={disabled} onClick={() => run({ op: "archive", session })}>Archive</Button>
+				<Button hierarchy="secondary" onClick={() => setEditing(undefined)}>Cancel</Button>
+			</div>}
+			{(!session || editing === "rename") && <form style={{ ...(session ? { ...column, ...row } : createForm), overflowY: "auto" }} onSubmit={(event) => {
+				event.preventDefault();
+				if (!name.trim() || !group) return;
+				void run(session ? { op: "rename", session, name: name.trim() }
+					: { op: "create", workspace: group.id, name: name.trim(), ...(model && { model }) });
+			}}>
+				{!session && <strong>Start a session on {peer.name}</strong>}
+				<Input style={{ flex: "1 1 14rem", minWidth: 0 }} aria-label="Session name" placeholder="Session name"
+					value={name} onValueChange={setName} maxLength={200} required />
+				{!session && <>
+					<span style={quiet}>Project</span>
+					<Picker label="Project" value={project} disabled={disabled}
+						items={groups.map(({ id, name }) => ({ label: name, value: id }))}
+						pick={(next) => { setProject(next); setModel(undefined); }} />
+					<span style={quiet}>Model</span>
+					{picker}
+				</>}
+				<Button type="submit" disabled={disabled || !group || !name.trim()}>{session ? "Save" : "Create session"}</Button>
+				{session && <Button hierarchy="secondary" onClick={() => setEditing(undefined)}>Cancel</Button>}
+			</form>}
+			{session && <>
+				<Transcript view={view} loading={pending === "view"} disabled={disabled || !!viewError}
+					older={(before) => run({ op: "view", session, before })} />
+				<div style={column}>
+					<Prompt working={!!view?.working} disabled={disabled || !view || !!viewError}
+						send={(content) => run({ op: "send", session, ...content })} stop={() => run({ op: "stop", session })} />
+					<div style={{ ...row, marginTop: 6 }}>{picker}</div>
+				</div>
+			</>}
+		</section>
+	);
+}

@@ -1,10 +1,74 @@
 # Remote Sessions
 
-Remote Sessions uses Pi Roam's session selection API to find non-archived
-sessions across Global and its projects. Listing sessions does not start
-their workers or transfer ownership to another Pi.
+Open conversations from other Pis in the Coding sidebar alongside local sessions.
+Each Pi keeps its own projects, models, files and workers. A run started on a
+remote Pi continues when the local Pi disconnects.
+
+## Install and pair
+
+Use Pi Roam 1.10 or 1.11 on both ends. Install the same plugin revision on
+each Pi. From a checkout on each machine, with that Pi running:
+
+```sh
+pi-roam plugin install "$PWD"
+```
+
+The local Pi's **server** must be able to reach the remote Pi at a trusted
+HTTPS origin, for example `https://studio.example.com`. Use a direct address
+with a valid certificate and a host accepted by the remote Pi. A reverse proxy
+must preserve the admitted host, forward the plugin's POST requests without
+redirects and not log request or response bodies.
+
+1. On the **remote** Pi, open Coding → Remote sessions → settings → **Create code**.
+   A code works once, expires after five minutes and replaces any earlier code
+   you created. Keep it private.
+2. On the **local** Pi, open **Pair a Pi** or Remote sessions → settings.
+   Enter a display name for the remote Pi, its HTTPS address, a name to show
+   the remote owner and the invitation code. Choose **Connect**.
+3. Repeat for more Pis. Pairing is one-way. To allow access in the opposite
+   direction, create a separate invitation on the other Pi.
+
+Only pair with a trusted owner. A pairing grants access to the inviting owner's
+sessions, including the ability to start work on their machines. It does not
+grant a general Pi sign-in. Credentials are stored in Pi Secrets; the granting
+Pi keeps a verifier. **Revoke** on the granting Pi stops future requests.
+**Forget** on the connecting Pi removes its local pairing, rules and cached list.
+
+## Use
+
+Expand a Pi and a project to open a conversation. Use **+** beside the Pi
+to select a project and model for a new session. The panel shows Markdown,
+code, tool activity and images. You can rename, archive, change models, send
+a follow-up, steer or stop a run. Attach up to four PNG, JPEG, GIF or WebP
+images (6 MiB total). Open the originating Pi for its other views and tools.
+
+The sidebar polls for changes and reconnects automatically. When a Pi is
+offline, its actions are disabled. The local index keeps only project and
+session IDs, names and last-known status. Viewing a conversation does not
+save a local copy. The panel refreshes while visible, about once per second
+during a run.
+
+## Agent access
+
+Disabled by default for each paired Pi. In Remote sessions → settings,
+enable access globally or choose a local project or session under **Local
+overrides**. The nearest explicit choice wins. The server checks access again
+on each request and refuses delegation if a non-owner has access to the
+calling session or its agent.
+
+In an eligible local session, type `@` and search for a remote session by
+title, project or Pi. The mention identifies the peer and session; it does
+not include a transcript. Main agents can list peers and sessions, read text,
+create sessions, send messages and stop runs. They cannot change pairings,
+rename or archive sessions. Messages they send are attributed to a remote
+agent, not a person.
+
+**Privacy:** mentions, tool results and quoted material can remain in the
+local session's history. Sharing that session later can expose those records,
+even though new delegated requests are blocked.
 
 ## Development
 
-Use Node.js 26.15.1 or later. Run `npm ci --ignore-scripts` and
-`npm run check` to type-check and validate the plugin.
+Use Node.js 26.15.1 or later and OpenSSL with `req -addext` for the
+loopback HTTPS fixture. Run `npm ci --ignore-scripts`, `npm run check` and
+`npm test`. Tests use isolated Pis and a simulated model provider.

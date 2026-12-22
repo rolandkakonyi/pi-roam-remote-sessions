@@ -1,28 +1,16 @@
 import assert from "node:assert/strict";
-import { cp, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { it, type TestContext } from "node:test";
+import { it } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { BACKGROUND_CONTEXT as context, Workspace } from "@earendil-works/pi-roam/v1";
 import { Project } from "@earendil-works/pi-roam/v1/coding";
 import { makeWorkspace, Things } from "@earendil-works/pi-roam/v1/server";
 import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
-import { owner, person as createPerson, testServer, thingsStore } from "@earendil-works/pi-roam/v1/testing";
+import { owner, person as createPerson, thingsStore } from "@earendil-works/pi-roam/v1/testing";
 import { Pairing } from "../contract.ts";
 import { sessionIndex } from "../session-index.ts";
 import { updateSidebar } from "../sidebar.ts";
-
-async function isolatedPi(t: TestContext) {
-	const plugin = await mkdtemp(join(tmpdir(), "remote-sessions-"));
-	t.after(() => rm(plugin, { recursive: true, force: true }));
-	for (const file of ["plugin.json", "plugin.ts", "server.ts", "contract.ts", "invitations.ts", "session-index.ts", "sidebar.ts"]) {
-		await cp(file, join(plugin, file));
-	}
-	const server = await testServer({ plugins: [plugin] }, context);
-	t.after(() => server.close(context));
-	return server;
-}
+import { isolatedPi } from "./pi.ts";
 
 it("allows only an owner to issue pairing invitations, not a local editor", async (t) => {
 	const server = await isolatedPi(t);
