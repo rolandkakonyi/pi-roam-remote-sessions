@@ -13,7 +13,8 @@ import { callerKey, SessionAccess } from "@earendil-works/pi-roam/v1/server";
 import { AgentConversation, AgentKind, ChatEntry, type ImageReference } from "@earendil-works/pi-roam/v1/sessions";
 import type { ConversationView, EntryRecord, LiveState } from "@earendil-works/pi-roam/v1/web";
 import { RemoteImage } from "./image.ts";
-import type { Line, Reply } from "./protocol.ts";
+import type { InboxAccess, Line, Reply } from "./protocol.ts";
+import { inlineRequest } from "./requests.ts";
 
 type Context = Ctx<PiRoamPrincipal>;
 type Feed = WithTicks<typeof AgentConversation, ["read"]>;
@@ -114,7 +115,10 @@ function tail(live: LiveState | undefined, inbox: readonly Queued[], reader: str
 	return rows;
 }
 
-async function pageRows(feed: Feed, view: ConversationView, before: number | undefined, reader: string, ctx: Context) {
+async function pageRows(
+	feed: Feed, view: ConversationView, before: number | undefined, reader: string, ctx: Context,
+	at: { session: SessionId; conversation: string; access?: InboxAccess },
+) {
 	let items = view.entries;
 	let more = view.before !== undefined;
 	if (before !== undefined) {
@@ -127,7 +131,9 @@ async function pageRows(feed: Feed, view: ConversationView, before: number | und
 	const rows: Row[] = [];
 	const starts = new Map<string, number>();
 	for (const item of items) {
-		const row = committed(item, reader, starts);
+		const row = at.access && item.kind === "pi.things.request"
+			? await inlineRequest(ctx, at.access, at.session, at.conversation, item)
+			: committed(item, reader, starts);
 		if (row) rows.push(row);
 	}
 	// Even a page containing only hidden entries needs a cursor.
@@ -169,7 +175,9 @@ async function boundedPage(rows: Row[], more: boolean, feed: Feed, ctx: Context)
 	return { entries, more };
 }
 
-export async function readView(ctx: Context, session: string, before?: number): Promise<Extract<Reply, { kind: "view" }>> {
+export async function readView(
+	ctx: Context, session: string, before?: number, access?: InboxAccess,
+): Promise<Extract<Reply, { kind: "view" }>> {
 	if (ctx.principal?.kind !== "person") throw forbidden("A person is required");
 	const agent = await getAgent(ctx, session);
 	try {
@@ -181,13 +189,15 @@ export async function readView(ctx: Context, session: string, before?: number): 
 			if (!feed) throw forbidden("Session unavailable");
 			const view = await until(feed.view, (value) => value != null, ctx) as ConversationView;
 			const live = view.docs["pi.live"] as LiveState | undefined;
-			const { rows, more } = await pageRows(feed, view, before, ctx.principal.person, ctx);
+			const { rows, more } = await pageRows(feed, view, before, ctx.principal.person, ctx, {
+				session: session as SessionId, conversation, access,
+			});
 			if (before === undefined) {
 				const inbox = view.docs["pi.inbox"] as { items: Queued[] } | undefined;
 				rows.push(...tail(live, inbox?.items ?? [], ctx.principal.person));
 			}
 			return {
-				kind: "view", working: live?.run !== undefined,
+				kind: "view", working: live?.run !== undefined, ...(access && { inbox: access }),
 				...await boundedPage(rows, more, feed, ctx),
 				...(model && { model }),
 			};

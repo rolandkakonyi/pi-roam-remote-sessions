@@ -29,13 +29,13 @@ const Peer = obj({
 	delegation: arr(obj({ workspace: str(), enabled: bool() })),
 });
 export type Peer = Static<typeof Peer>;
-const Incoming = obj({ id, name, inbox: opt(bool()) });
+const Incoming = obj({ id, name, inbox: opt(bool()), elevations: opt(bool()) });
 export type Incoming = Static<typeof Incoming>;
 const Outcome = union([Reply, obj({ kind: oneOf("offline", "revoked", "error"), message: str() })]);
 export type Outcome = Static<typeof Outcome>;
 
 export const Pairing = remoteSessions.remote("pairing", {
-	version: 5,
+	version: 6,
 	params: {},
 	hostAddress: () => Server(),
 	admission: obj({}),
@@ -47,7 +47,7 @@ export const Pairing = remoteSessions.remote("pairing", {
 		mentions: method(obj({ session: SessionId }), arr(Peer)),
 		connect: method(obj({ name, origin, code, label: name })),
 		remove: method(obj({ id })),
-		shareInbox: method(obj({ id, enabled: bool() })),
+		shareInbox: method(obj({ id, enabled: bool(), elevations: opt(bool()) })),
 		delegate: method(obj({ id, workspace: str(), enabled: opt(bool()) })),
 		call: method(obj({ id, command: Command }), Outcome),
 	},

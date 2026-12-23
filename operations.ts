@@ -1,14 +1,9 @@
 import {
-	checkValue,
 	type Ctx,
 	PI_WORKSPACE,
 	type PiRoamPrincipal,
-	Question,
-	Request,
-	type RequestId,
 	RequestInbox,
 	type SessionId,
-	type Static,
 	until,
 	Workspace,
 	type WorkspaceId,
@@ -16,7 +11,8 @@ import {
 import { SessionModels } from "@earendil-works/pi-roam/v1/providers";
 import { AgentConversation, SessionControl, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import { imageParts } from "./image.ts";
-import type { Command, Reply } from "./protocol.ts";
+import { inboxPage, respond } from "./requests.ts";
+import type { Command, InboxAccess, Reply } from "./protocol.ts";
 import { getAgent, readView } from "./read-view.ts";
 import { sessionIndex } from "./session-index.ts";
 
@@ -74,50 +70,27 @@ async function conversationCommand(
 	}
 }
 
-async function inboxPage(ctx: Context, after?: string): Promise<Reply> {
-	const inbox = await ctx.get(RequestInbox, {});
-	const { rows, next } = await inbox.actionablePage({ limit: 25, after: after as RequestId | undefined }, ctx);
-	return {
-		kind: "inbox", next,
-		rows: rows.map(({ request, type, asker, place, raisedAt, expiresAt, input, why }) => ({
-			request, type, asker, place, raisedAt, expiresAt,
-			// Other forms can contain credentials, private prefill, or a request for elevated access.
-			...(type === Question.name && checkValue(Question.input, input) === undefined
-				? { question: input as Static<typeof Question.input>, why } : {}),
-		})),
-	};
-}
-
-export async function execute(ctx: Context, command: Command, server: Context, agent?: Agent, inbox = false): Promise<Reply> {
-	const mayUseInbox = inbox && !agent;
+export async function execute(
+	ctx: Context, command: Command, server: Context, agent?: Agent, inbox?: InboxAccess,
+): Promise<Reply> {
+	const access = agent ? undefined : inbox;
 	switch (command.op) {
 		case "index": {
 			const root = await ctx.get(Workspace, { workspace: PI_WORKSPACE });
 			const groups = await sessionIndex(ctx, root.info.value.workspace);
-			if (!mayUseInbox) return { kind: "index", groups };
+			if (!access) return { kind: "index", groups };
 			const waiting = await (await ctx.get(RequestInbox, {})).count({}, ctx);
 			return { kind: "index", groups, waiting };
 		}
 		case "inbox":
-			if (!mayUseInbox) throw new Error("Inbox access is disabled.");
-			return inboxPage(ctx, command.after);
+			if (!access) throw new Error("Inbox access is disabled.");
+			return inboxPage(ctx, access, command.after);
 		case "answer":
-		case "decline": {
-			if (!mayUseInbox) throw new Error("Inbox access is disabled.");
-			const request = await ctx.get(Request, { request: command.request as RequestId });
-			const view = await request.read?.({}, ctx);
-			if (!view?.canAnswer || view.type !== Question.name || view.outcome || view.youAnswered || view.youDeclined) {
-				throw new Error("Question unavailable.");
-			}
-			if (command.op === "answer") {
-				if (!request.answer || !command.answer.text.trim()) throw new Error("Cannot answer this question.");
-				await request.answer({ answer: command.answer }, ctx);
-			} else {
-				if (!request.decline) throw new Error("Cannot decline this question.");
-				await request.decline({}, ctx);
-			}
+		case "decline":
+		case "elevation":
+			if (!access) throw new Error("Inbox access is disabled.");
+			await respond(ctx, access, command);
 			break;
-		}
 		case "models":
 			return models(ctx, server, command.workspace);
 		case "create": {
@@ -128,7 +101,7 @@ export async function execute(ctx: Context, command: Command, server: Context, a
 			return { kind: "created", session: workspace };
 		}
 		case "view":
-			return readView(ctx, command.session, command.before);
+			return readView(ctx, command.session, command.before, access);
 		case "send":
 		case "stop":
 		case "model":

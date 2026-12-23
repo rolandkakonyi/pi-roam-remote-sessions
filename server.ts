@@ -89,11 +89,12 @@ export default defineFacet((host) => {
 					await peers.remove(owner, id, ctx);
 					return null;
 				},
-				shareInbox: async ({ id, enabled }, ctx) => {
+				shareInbox: async ({ id, enabled, elevations }, ctx) => {
 					await peers.update(ctx, ({ incoming }) => {
 						const grant = incoming.find((row) => row.id === id && row.owner === owner);
 						if (!grant) throw new Error("Pairing unavailable.");
 						grant.inbox = enabled;
+						grant.elevations = enabled && elevations === true;
 					});
 					return null;
 				},

@@ -1,11 +1,12 @@
 import { CodeBlock, imageLinks, Markdown, type MarkdownComponents } from "@earendil-works/elanor-markdown/react";
-import { Button, Chip, Composer, type ComposerValue, Dropdown, ImageViewer, Input, Message } from "@earendil-works/elanor-react";
+import { Button, Card, Chip, Composer, type ComposerValue, Dropdown, ImageViewer, Input, Message } from "@earendil-works/elanor-react";
 import type { ModelChoice } from "@earendil-works/pi-roam/v1/harness";
 import { ComputerIcon, KeyboardArrowDownIcon, Menu, usePopup } from "@earendil-works/pi-roam/v1/web";
 import { ModelPicker } from "@earendil-works/pi-roam/v1/web/providers";
 import { TranscriptColumn, TranscriptDock } from "@earendil-works/pi-roam/v1/web/transcript";
 import { type CSSProperties, type ReactNode, memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Activity, activityRows } from "./activity.tsx";
+import { RequestDetail } from "./inbox.tsx";
 import type { Outcome, Peer } from "./contract.ts";
 import type { Command, Line } from "./protocol.ts";
 import type { SidebarGroups } from "./sidebar.ts";
@@ -127,7 +128,7 @@ const Entry = memo(function Entry({ role, text, pending, images, steps }: Line) 
 // A fresh page replaces the stream and queue (synthetic IDs), not the earlier pages the reader loaded.
 function latest(previous: View | undefined, page: View): View {
 	const first = page.entries.find((line) => line.id > 0);
-	if (!previous || !first || !page.more) return page;
+	if (!previous || previous.inbox !== page.inbox || !first || !page.more) return page;
 	const overlap = previous.entries.findIndex((line) => line.id === first.id);
 	if (overlap < 0) return page;
 	return { ...page, more: previous.more, entries: [...previous.entries.slice(0, overlap), ...page.entries] };
@@ -167,7 +168,7 @@ function useView({ session, call, online }: Props) {
 	return { view, error, reload: () => setRevision((n) => n + 1), setView };
 }
 
-function Transcript({ view, loading, disabled, older }: {
+function Transcript({ view, loading, disabled, older, peer, call, refresh, online }: Pick<Props, "peer" | "call" | "refresh" | "online"> & {
 	view?: View;
 	loading: boolean;
 	disabled: boolean;
@@ -207,7 +208,13 @@ function Transcript({ view, loading, disabled, older }: {
 							older(first);
 						}}>Load earlier messages</Button>
 					)}
-					{view && activityRows(view.entries).map((line) => <Entry key={line.id} {...line} />)}
+					{view && activityRows(view.entries).map((line) => line.request ? (
+						<Card key={line.id} data-remote-request="">
+							{!online ? <span style={quiet}>Request unavailable</span> : (
+								<RequestDetail item={line.request} peer={peer} call={call} refresh={refresh} />
+							)}
+						</Card>
+					) : <Entry key={line.id} {...line} />)}
 					{!view && !disabled && <div style={quiet}>Loading conversation…</div>}
 					{view && !view.entries.length && !view.working && <div style={{ ...quiet, textAlign: "center" }}>Start of conversation</div>}
 					{view?.working && !view.entries.some((line) => line.pending && line.steps) && <div role="status" style={quiet}>Working…</div>}
@@ -388,7 +395,7 @@ export function RemotePanel(props: Props) {
 			return false;
 		}
 		if (result.kind === "view" && command.op === "view") {
-			setView((previous) => previous && previous.entries[0]?.id === command.before
+			setView((previous) => previous && previous.inbox === result.inbox && previous.entries[0]?.id === command.before
 				? { ...previous, more: result.more, entries: [...result.entries, ...previous.entries] } : previous);
 			return true;
 		}
@@ -438,6 +445,7 @@ export function RemotePanel(props: Props) {
 			</form>}
 			{session && <>
 				<Transcript view={view} loading={pending === "view"} disabled={disabled || !!viewError}
+					online={online && !viewError} peer={peer} call={call} refresh={() => { refresh(); reload(); }}
 					older={(before) => run({ op: "view", session, before })} />
 				<TranscriptDock>
 					<Prompt working={!!view?.working} disabled={disabled || !view || !!viewError}

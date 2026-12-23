@@ -64,11 +64,22 @@ session access.
 
 On the **connecting Pi**, select **Inbox** under that Pi in the sidebar.
 The count and list show pending requests the granting owner can still answer.
-Select a question to send a written reply, choose an offered answer or decline.
-Replies are recorded as that owner and may appear in the originating conversation.
-Do not enter credentials or secrets. Other request types show their type and
-source, not the original form data. Use **Open on …** to review them on the
-originating Pi, which may require signing in. History stays there too.
+You can also respond directly on the request card in the remote conversation
+that raised it. In either view, answer a question with text or an offered
+choice, or decline it. Decisions are recorded as the granting owner and may
+appear in that conversation. Never enter credentials or secrets.
+
+**Allow Admin decisions** is a separate switch under **Share Inbox** on the
+granting Pi. Enable it only if the paired owner should be able to grant agents
+temporary Admin on this Pi. Review the agent, reason and requested scope in
+either view. Grant at the requested place or narrow it to the asking session.
+Choose 15 minutes, 1 hour, 4 hours or 1 day, then confirm, or decline instead.
+Granting above the session makes it private. Turning off Inbox sharing resets
+the Admin switch; it does not cancel an existing elevation.
+
+Sign-ins, resource creation and other custom forms show only the request type
+and source. Use **Open on …** for the original form, other Admin options or
+Inbox history. The originating Pi may require you to sign in.
 
 The plugin does not cache Inbox contents or counts on disk. Delegated agents
 cannot list or respond to Inbox requests through the plugin.

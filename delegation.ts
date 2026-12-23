@@ -98,7 +98,7 @@ export function serveDelegation(host: FacetHost<PiRoamPrincipal>, backend: Agent
 					if (reply.kind !== "view") throw unexpected();
 					return {
 						working: reply.working, more: reply.more,
-						entries: reply.entries.map(({ images: _, steps: _steps, ...line }) => line),
+						entries: reply.entries.map(({ id, role, text, pending }) => ({ id, role, text, pending })),
 					};
 				},
 				create: async ({ peer, workspace, name }, ctx) => {
