@@ -35,7 +35,7 @@ const Outcome = union([Reply, obj({ kind: oneOf("offline", "revoked", "error"), 
 export type Outcome = Static<typeof Outcome>;
 
 export const Pairing = remoteSessions.remote("pairing", {
-	version: 8,
+	version: 9,
 	params: {},
 	hostAddress: () => Server(),
 	admission: obj({}),

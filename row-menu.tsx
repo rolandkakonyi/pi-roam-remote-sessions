@@ -2,6 +2,7 @@ import { Button, IconButton, Input, Stack } from "@earendil-works/elanor-react";
 import { NAME_MAX } from "@earendil-works/pi-roam/v1";
 import { CodingApp } from "@earendil-works/pi-roam/v1/coding";
 import {
+	AddIcon,
 	ArchiveIcon,
 	EditIcon,
 	ErrorLine,
@@ -25,7 +26,8 @@ import type { SidebarGroups } from "./sidebar.ts";
 type Session = SidebarGroups[number]["sessions"][number];
 type Action = Extract<Command, { op: "pin" | "stop" | "rename" | "archive" }>;
 
-export function RowMenu({ session, peer, online, call, changed, children }: {
+export function RowMenu({ session, peer, online, call, changed, children, start }: {
+	start: () => void;
 	session: Session;
 	peer: Peer;
 	online: boolean;
@@ -95,6 +97,7 @@ export function RowMenu({ session, peer, online, call, changed, children }: {
 						<Menu.Popup data-remote-session-menu="" finalFocus={!editing}>
 							{pinned !== undefined && <Menu.Item disabled={disabled} icon={pinned ? <KeepOffIcon /> : <KeepIcon />}
 								onClick={() => run({ op: "pin", session: id, pinned: !pinned })}>{pinned ? "Unpin" : "Pin"}</Menu.Item>}
+							<Menu.Item disabled={disabled} icon={<AddIcon />} onClick={start}>New session here</Menu.Item>
 							{status === "working" && <Menu.Item disabled={disabled} icon={<StopCircleIcon />}
 								onClick={() => run({ op: "stop", session: id })}>Stop</Menu.Item>}
 							<Menu.Item disabled={disabled} icon={<EditIcon />} onClick={() => edit("rename")}>Rename</Menu.Item>

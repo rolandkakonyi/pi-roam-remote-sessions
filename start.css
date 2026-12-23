@@ -1,0 +1,56 @@
+.remote-project-row, .remote-start-where {
+	display: flex;
+	align-items: center;
+}
+
+@media (hover: hover) and (width >= 48rem) {
+	.remote-project-row:not(:hover, :focus-within) > button:last-child {
+		opacity: 0;
+	}
+}
+
+.remote-start {
+	flex: 1;
+	min-height: 0;
+	overflow: auto;
+	container-type: size;
+}
+
+.remote-start-content {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	gap: var(--semantic-dimension-space-gap-small);
+	padding-block: max(2rem, 40cqh - 11.875rem) 2rem;
+}
+
+.remote-start-content > :is(svg, h2), .remote-start-where {
+	justify-self: center;
+	text-align: center;
+}
+
+.remote-start-where {
+	justify-content: center;
+	flex-wrap: wrap;
+	margin-top: var(--semantic-dimension-space-gap-large);
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-secondary);
+}
+
+.remote-start-where button {
+	font: inherit;
+	color: var(--semantic-color-text-primary);
+	font-weight: 600;
+	padding-inline: var(--semantic-dimension-space-padding-xx-small);
+	max-width: min(16rem, 100%);
+}
+
+button.remote-pi-picker {
+	align-self: center;
+	font: var(--semantic-typography-ui-secondary);
+	color: var(--semantic-color-text-secondary);
+	max-width: min(16rem, 100%);
+}
+
+@media (pointer: coarse) and (not (any-pointer: fine)) {
+	.remote-start-content { padding-block-start: 1rem; }
+}

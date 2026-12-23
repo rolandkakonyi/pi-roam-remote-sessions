@@ -7,55 +7,31 @@ import {
 	InboxIcon,
 	KeepIcon,
 	KeyboardArrowDownIcon,
-	PageConnection,
-	type PlainAccess,
 	plugin,
-	type RouteShape,
 	SettingsIcon,
 	SheetFrame,
 	slotOf,
-	useAction,
 	useHeld,
 	useHost,
 	useLinks,
 	useMe,
 	usePageSlot,
-	useRegistry,
 	useSheet,
 	type ViewRoute,
 } from "@earendil-works/pi-roam/v1/web";
 import { SessionMark } from "@earendil-works/pi-roam/v1/web/sessions";
 import { TranscriptColumn } from "@earendil-works/pi-roam/v1/web/transcript";
-import { type CSSProperties, useCallback, useEffect, useState } from "react";
+import { type CSSProperties, useEffect, useState } from "react";
 import { type Outcome, Pairing, type Peer } from "./contract.ts";
+import { type Api, sessionRoute, type Target, useDirectory, usePeer } from "./directory.ts";
 import { RemoteInbox } from "./inbox.tsx";
-import { usePoll } from "./use-poll.ts";
 import { PairingSettings } from "./pairing.tsx";
 import { remoteSessions } from "./plugin.ts";
 import type { Command } from "./protocol.ts";
 import { RemotePanel } from "./remote-panel.tsx";
 import { RowMenu } from "./row-menu.tsx";
-import { type SidebarGroups, type SidebarState, updateSidebar } from "./sidebar.ts";
-
-type Api = PlainAccess<typeof Pairing>;
-type Target = { id: string; session?: string; inbox?: boolean };
-
-export const sessionRoute: RouteShape<Target | undefined> = {
-	parse(segments) {
-		if (!segments.length) return { value: undefined, inner: [] };
-		const [kind, id, session] = segments;
-		if (!id || segments.some((part) => !/^[a-zA-Z0-9_-]{1,200}$/.test(part))) return undefined;
-		if (kind === "inbox" && segments.length === 2) return { value: { id, inbox: true }, inner: [] };
-		if (kind === "new" && segments.length === 2) return { value: { id }, inner: [] };
-		if (kind === "session" && session && segments.length === 3) return { value: { id, session }, inner: [] };
-		return undefined;
-	},
-	format(target) {
-		if (!target) return [];
-		if (target.inbox) return ["inbox", target.id];
-		return target.session ? ["session", target.id, target.session] : ["new", target.id];
-	},
-};
+import { type SidebarGroups, type SidebarState } from "./sidebar.ts";
+import { RemoteStart } from "./start.tsx";
 
 // The routed view owns the active Pi's poll even when the sidebar is hidden.
 const Active = plugin(remoteSessions.name).pageSlot<(Target & SidebarState) | undefined>("active", { initial: undefined });
@@ -69,19 +45,6 @@ export function RemoteRail({ root }: { root: WorkspaceId }) {
 	if (!owner || hold.kind === "loading") return null;
 	if (hold.kind !== "ready") return <ErrorLine text="Remote Sessions unavailable" />;
 	return <OwnerRail root={root} key={me.person} api={hold.held.plain} />;
-}
-
-function useDirectory(api: Api, interval: number) {
-	const [peers, setPeers] = useState<Awaited<ReturnType<Api["peers"]>>>();
-	const { overlap, error } = useAction(api);
-	const connection = useRegistry(PageConnection);
-	const connected = connection === undefined || connection === "connected";
-	const load = useCallback(async (current: () => boolean) => {
-		const reply = await overlap((ctx) => api.peers({}, ctx));
-		if (current() && reply.kind === "done") setPeers(reply.value);
-	}, [api, overlap]);
-	const refresh = usePoll(connected, load, interval);
-	return { peers, connected, refresh, error };
 }
 
 function OwnerRail({ root, api }: { root: WorkspaceId; api: Api }) {
@@ -133,35 +96,6 @@ const line: CSSProperties = {
 };
 const label: CSSProperties = { overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", textAlign: "start", flex: 1 };
 
-function usePeer(api: Api, peer: Peer, poll: boolean) {
-	const { id } = peer;
-	const [state, setState] = useState<SidebarState>({ online: false, groups: peer.groups });
-	const [checked, setChecked] = useState(false);
-	const [revoked, setRevoked] = useState(false);
-	const { overlap } = useAction(api);
-	const call = useCallback(async (command: Command): Promise<Outcome> => {
-		const reply = await overlap((ctx) => api.call({ id, command }, ctx));
-		const result: Outcome = reply.kind === "done" ? reply.value : { kind: "offline", message: "Connection lost." };
-		if (result.kind === "revoked") {
-			setRevoked(true);
-			setState(updateSidebar(undefined, { kind: "revoked" }));
-		}
-		if (result.kind === "offline" && command.op !== "index") {
-			setState((previous) => updateSidebar(previous, { kind: "offline" }));
-		}
-		return result;
-	}, [api, id, overlap]);
-	const read = useCallback(async (current: () => boolean) => {
-		const result = await call({ op: "index" });
-		if (current() && result.kind !== "revoked") {
-			setState((previous) => updateSidebar(previous, result.kind === "index" ? result : { kind: "offline" }));
-			setChecked(true);
-		}
-	}, [call]);
-	const refresh = usePoll(poll && !revoked, read, 10_000);
-	return { state, checked, revoked, refresh, call };
-}
-
 export function RemoteScreen({ route, workspace }: { route: ViewRoute<Target | undefined>; workspace: WorkspaceId }) {
 	const me = useMe();
 	const owner = me?.kind === "person" && me.owner;
@@ -188,11 +122,15 @@ function OwnerScreen({ api, route, workspace }: {
 	const peer = peers.outgoing.find((row) => row.id === target.id);
 	if (!peer) return <ErrorLine text="Pairing unavailable." />;
 	return <ActivePanel key={peer.id} peer={peer} api={api} connected={connected} target={target}
+		peers={peers.outgoing} root={workspace} choose={(id, project) => route.replace({ id, project })}
 		open={(session) => route.replace({ id: peer.id, session })}
 		close={() => links.replace({ kind: "workspace", workspace })} />;
 }
 
-function ActivePanel({ api, peer, connected, target, open, close }: {
+function ActivePanel({ api, peer, connected, target, open, close, peers, root, choose }: {
+	peers: Peer[];
+	root: WorkspaceId;
+	choose: (id: string, project?: string) => void;
 	api: Api;
 	peer: Peer;
 	connected: boolean;
@@ -219,9 +157,10 @@ function ActivePanel({ api, peer, connected, target, open, close }: {
 		if (state.waiting === undefined) return <ErrorLine text="Inbox sharing is off on this Pi." />;
 		return <RemoteInbox peer={peer} call={call} refresh={refresh} />;
 	}
-	return <RemotePanel key={session ?? ""} peer={peer} groups={state.groups} session={session}
-		online={connected && state.online} call={call}
-		refresh={refresh} close={close} open={open} />;
+	const shared = { peer, groups: state.groups, online: connected && state.online, call, refresh };
+	if (!session) return <RemoteStart {...shared} project={target.project} choose={choose} peers={peers}
+		root={root} open={open} />;
+	return <RemotePanel key={session} {...shared} session={session} close={close} />;
 }
 
 function PeerRows({ api, peer, connected, active, show }: {
@@ -272,14 +211,15 @@ function PeerRows({ api, peer, connected, active, show }: {
 			{expanded && groups.map((group) => (
 				<Group
 					key={group.id} group={group} online={online} selected={active?.session}
-					open={(session) => show({ id, session })} peer={peer} call={call} changed={changed}
+					start={() => show({ id, project: group.id })} open={(session) => show({ id, session })} peer={peer} call={call} changed={changed}
 				/>
 			))}
 		</>
 	);
 }
 
-function Group({ group, online, selected, open, peer, call, changed }: {
+function Group({ group, online, selected, open, peer, call, changed, start }: {
+	start: () => void;
 	group: SidebarGroups[number];
 	peer: Peer;
 	call: (command: Command) => Promise<Outcome>;
@@ -291,16 +231,22 @@ function Group({ group, online, selected, open, peer, call, changed }: {
 	const [expanded, setExpanded] = useState(true);
 	return (
 		<div style={{ paddingInlineStart: "var(--semantic-dimension-space-padding-medium)" }}>
-			<Button
-				hierarchy="tertiary" style={line} title={group.name} aria-expanded={expanded}
-				iconStart={expanded ? <KeyboardArrowDownIcon /> : <ChevronRightIcon />}
-				onClick={() => setExpanded(!expanded)}
-			>
-				<span style={label}>{group.name}</span>
-				<small>{group.sessions.length}</small>
-			</Button>
+			<div className="remote-project-row">
+				<Button
+					hierarchy="tertiary" style={line} title={group.name} aria-expanded={expanded}
+					iconStart={expanded ? <KeyboardArrowDownIcon /> : <ChevronRightIcon />}
+					onClick={() => setExpanded(!expanded)}
+				>
+					<span style={label}>{group.name}</span>
+					<small>{group.sessions.length}</small>
+				</Button>
+				<IconButton aria-label={`New session in ${group.name} on ${peer.name}`} disabled={!online}
+					hierarchy="tertiary" density="compact" onClick={start}>
+					<AddIcon />
+				</IconButton>
+			</div>
 			{expanded && group.sessions.toSorted((a, b) => Number(!!b.pinned) - Number(!!a.pinned)).map((session) => (
-				<RowMenu key={session.id} session={session} peer={peer} online={online} call={call} changed={changed}>
+				<RowMenu key={session.id} start={start} session={session} peer={peer} online={online} call={call} changed={changed}>
 					<Button
 						disabled={!online} hierarchy="tertiary" onClick={() => open(session.id)}
 						iconStart={session.pinned ? <KeepIcon /> : undefined}

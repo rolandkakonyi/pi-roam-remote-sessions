@@ -10,6 +10,7 @@ import { it, type TestContext } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { getCACertificates, setDefaultCACertificates } from "node:tls";
 import { BACKGROUND_CONTEXT as context, PI_WORKSPACE, Question, Request, type RequestId, type SessionId, SIGN_IN_STORAGE, until, Workspace } from "@earendil-works/pi-roam/v1";
+import { Project } from "@earendil-works/pi-roam/v1/coding";
 import { ThisDevice } from "@earendil-works/pi-roam/v1/environments";
 import { makeWorkspace, OneThing, Things } from "@earendil-works/pi-roam/v1/server";
 import { SignIns } from "@earendil-works/pi-roam/v1/server/sign-in";
@@ -684,6 +685,85 @@ it("handles an inline question and confirms an Admin decision in the remote Inbo
 	assert.deepEqual(browser.errors, []);
 });
 
+it("switches the native start draft between Pis and starts in a picked remote project only on send", { skip: BROWSER_SKIP }, async (t) => {
+	const remote = await destination(t);
+	const local = await isolatedPi(t, [join(process.cwd(), "node_modules", "pi-roam-quick-session")]);
+	const granting = await (await asOwner(remote.pi)).get(Pairing, {}, context);
+	const pairing = await (await asOwner(local)).get(Pairing, {}, context);
+	const { code } = await granting.invite({}, context);
+	await pairing.connect({ origin: remote.origin, code, name: "Studio", label: "Desk" }, context);
+	const { id } = (await pairing.peers({}, context)).outgoing[0]!;
+	const by = await owner(remote.pi, context);
+	const { pi } = await thingsStore(remote.pi.host, context);
+	const provider = await testModelProvider(remote.pi, { workspace: pi, by, script: ["Remote response"] }, context);
+	const model = { provider, model: "faux-thinking" as ModelId, thinking: "high" } as const;
+	const project = await remote.pi.host.root(async (ctx) => (await makeWorkspace(await ctx.get(Things, {}), Project,
+		{ workspace: pi, name: "Demo", by: { kind: "person", person: by.person }, input: { folder: remote.pi.home, model } }, ctx)).workspace, context);
+	async function sessions() {
+		const result = await pairing.call({ id, command: { op: "index" } }, context);
+		assert.equal(result.kind, "index");
+		return result.groups.flatMap((group) => group.sessions.map((session) => ({ project: group.id, name: session.name })));
+	}
+	const { browser, origin } = await signedInBrowser(t, local);
+	await browser.open(origin + "/?app=pi.coding.app");
+	const field = '[data-coding-start-composer] [contenteditable="true"]';
+	const start = "[data-remote-start]";
+	const remoteField = start + ' [contenteditable="true"]';
+	const picker = '[aria-label="Session Pi"]';
+	const choose = async (label: string, selector: string) => {
+		const item = `[...document.querySelectorAll('${selector}')].find(e=>e.innerText.includes('${label}') && e.getAttribute("aria-disabled") !== "true")`;
+		await browser.wait(item);
+		await browser.evaluate(item + ".click()");
+	};
+	const switchTo = async (name: string) => {
+		await browser.click(picker);
+		await choose(name, '[data-session-pis] [role="menuitem"]');
+	};
+	const has = (selector: string, text: string) => browser.wait(`document.querySelector('${selector}')?.innerText.includes('${text}')`);
+	const projects = async () => {
+		await browser.click('[aria-label="Search Pi"]');
+		await choose("New session in project", '[role="option"]');
+	};
+	await has(picker, "This Pi");
+	await browser.type(field, "Transfer me");
+	await switchTo("Studio");
+	await has(remoteField, "Transfer me");
+	await browser.click(start + ' [aria-label="Project"]');
+	await choose("Demo", '[data-start-projects] [role="menuitem"]');
+	await has(remoteField, "Transfer me");
+	await has(start + " [data-providers-thinking]", "high");
+	await switchTo("This Pi");
+	await browser.wait(`document.querySelector('${field}')?.innerText.trim() === "Transfer me"`);
+	await browser.click('[aria-label="New session in Demo on Studio"]');
+	await has(start + ' [aria-label="Project"]', "Demo");
+	await has(start + " [data-providers-thinking]", "high");
+	await projects();
+	await browser.type('[role="dialog"] input', "studio demo");
+	await choose("Demo", '[role="option"]');
+	await projects();
+	await browser.wait(`[...document.querySelectorAll('[role="group"]')].some(e=>e.innerText.includes("Recent projects")
+		&& e.innerText.includes("Demo") && e.innerText.includes("Studio"))`);
+	await choose("Demo", '[role="option"]');
+	await has(start + ' [aria-label="Project"]', "Demo");
+	await has(start + " [data-providers-thinking]", "high");
+	assert.deepEqual(await sessions(), []);
+	await browser.type(remoteField, "Create from the picker");
+	await browser.enter();
+	await has('section[aria-label="Remote session"]', "Remote response");
+	assert.deepEqual(await sessions(), [{ project, name: "Create from the picker" }]);
+	await browser.click('button[aria-label="Actions for Create from the picker"]');
+	await choose("New session here", '[data-remote-session-menu] [role="menuitem"]');
+	await has(start + ' [aria-label="Project"]', "Demo");
+	await browser.reload();
+	await has(start + ' [aria-label="Project"]', "Demo");
+	assert.equal((await sessions()).length, 1);
+	remote.offline(true);
+	await projects();
+	await browser.wait(`[...document.querySelectorAll('[role="option"][aria-disabled="true"]')].some(e =>
+		e.innerText.includes("Demo") && e.innerText.includes("Offline"))`);
+	assert.deepEqual(browser.errors, []);
+});
+
 it("navigates between local and remote sessions in Coding history", { skip: BROWSER_SKIP, timeout: 45_000 }, async (t) => {
 	const remote = await destination(t);
 	// Stand in for Diff Support's visual footer without adding a test dependency on a second project.
@@ -797,10 +877,11 @@ it("navigates between local and remote sessions in Coding history", { skip: BROW
 	await visible(activity + '[aria-expanded="true"]');
 	assert.equal(await browser.evaluate(`document.querySelector('${panel}').innerText.includes("hidden-command-output")`), false);
 	await browser.click('[aria-label="New session on Studio"]');
-	await browser.type('[aria-label="Session name"]', "Gamma");
-	await browser.click(panel + " [data-providers-model-trigger]");
+	const start = "[data-remote-start]";
+	await browser.click(start + " [data-providers-model-trigger]");
 	await browser.click('[data-providers-model="faux-thinking"]');
-	await browser.click(panel + ' button[type="submit"]');
+	await browser.type(start + ' [contenteditable="true"]', "Gamma");
+	await browser.enter();
 	await visible(remoteRow("Gamma") + '[aria-current="page"]');
 	await browser.click('[aria-label="Session actions on Studio"]');
 	await browser.click('[role="menuitem"]');

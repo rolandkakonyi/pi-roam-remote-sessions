@@ -37,6 +37,7 @@ export const Command = union([
 	}),
 	obj({ op: lit("models"), workspace: str() }),
 	obj({ op: lit("create"), workspace: str(), name, model: opt(ModelChoice) }),
+	obj({ op: lit("start"), workspace: str(), model: ModelChoice, text: str(), requestId: id, images: opt(images) }),
 	obj({ op: lit("view"), session: id, before: opt(int({ min: 1 })) }),
 	obj({
 		op: lit("send"), session: id, text: str(), requestId: id, images: opt(images),
@@ -79,8 +80,8 @@ export const Reply = union([
 	obj({ kind: lit("preview"), picture: opt(Preview), next: opt(previewIndex) }),
 	obj({ kind: lit("index"), groups: SidebarGroups, waiting: opt(int({ min: 0 })) }),
 	obj({ kind: lit("inbox"), rows: arr(InboxItem), next: opt(id) }),
-	obj({ kind: lit("models"), models: arr(ProviderRows) }),
-	obj({ kind: lit("created"), session: id }),
+	obj({ kind: lit("models"), models: arr(ProviderRows), defaultModel: opt(ModelChoice) }),
+	obj({ kind: lit("created"), session: id, unsent: opt(bool()) }),
 	obj({ kind: lit("view"), panes: opt(PaneAccess), inbox: opt(InboxAccess), working: bool(), entries: arr(Line), more: bool(), model: opt(ModelChoice) }),
 	obj({ kind: lit("ok") }),
 ]);

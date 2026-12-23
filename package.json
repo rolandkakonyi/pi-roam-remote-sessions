@@ -26,6 +26,7 @@
 	},
 	"dependencies": {
 		"@xterm/addon-fit": "0.11.0",
-		"@xterm/xterm": "6.0.0"
+		"@xterm/xterm": "6.0.0",
+		"pi-roam-quick-session": "https://codeload.github.com/rolandkakonyi/pi-roam-quick-session/tar.gz/e5ea71491a1219416467fc07adcb03ee1e3d90b1"
 	}
 }

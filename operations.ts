@@ -1,16 +1,24 @@
 import {
 	type Ctx,
+	idOf,
+	isChordError,
+	mayMake,
 	PI_WORKSPACE,
 	type PiRoamPrincipal,
+	type Reference,
 	RequestInbox,
 	type SessionId,
+	ThingsList,
 	until,
 	Workspace,
 	type WorkspaceId,
 } from "@earendil-works/pi-roam/v1";
 import type { MachineKeep } from "@earendil-works/pi-roam/v1/server/environments";
 import { SessionModels } from "@earendil-works/pi-roam/v1/providers";
-import { AgentConversation, SessionControl, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
+import { listOffers } from "@earendil-works/pi-roam/v1/server/providers";
+import {
+	AgentConversation, ROOT_MAIN, SAID_MAX, SessionControl, SessionDefaultsKind, SessionWorkspace,
+} from "@earendil-works/pi-roam/v1/sessions";
 import { handleChanges } from "./changes.ts";
 import { handleFiles } from "./files.ts";
 import { imageParts } from "./image.ts";
@@ -24,15 +32,83 @@ import type { Shells } from "./terminal.ts";
 type Context = Ctx<PiRoamPrincipal>;
 type Agent = { name: string; session: string };
 
+// Like Coding's start composer, read only the nearest visible defaults as the person, not as the server.
+async function readableDefaults(ctx: Context, workspace: WorkspaceId) {
+	try {
+		const things = await ctx.get(ThingsList, { workspace, kind: SessionDefaultsKind.name, from: "" });
+		const listed = await things.list.watch(ctx);
+		const nearest = listed.value.rows.findLast((row) => !row.hidden);
+		await listed.stop();
+		const thing = nearest && idOf(SessionDefaultsKind, nearest);
+		if (thing) return (await ctx.get(SessionDefaultsKind.contract, { workspace, thing })).defaults?.value;
+	} catch (error) {
+		if (!isChordError(error, "forbidden")) throw error;
+	}
+}
+
+function sessionMaker(place: Reference<typeof Workspace>) {
+	if (!place.makeWorkspace || !place.makes || !mayMake(place.makes.value, SessionWorkspace)) {
+		throw new Error("Cannot create a session here.");
+	}
+	return place.makeWorkspace;
+}
+
 async function models(ctx: Context, server: Context, id: string): Promise<Reply> {
-	const { workspace, present, kind } = (await ctx.get(Workspace, { workspace: id as WorkspaceId })).info.value;
+	const place = await ctx.get(Workspace, { workspace: id as WorkspaceId });
+	const { workspace, present, kind } = place.info.value;
 	if (!present) throw new Error("Workspace unavailable.");
 	const agents = kind === SessionWorkspace.name ? "own" : "new";
 	if (agents === "own") (await getAgent(ctx, workspace)).release();
+	else sessionMaker(place);
 	// Only the server and worker may call list. It returns what these agents can use, not all providers.
 	const offered = await server.get(SessionModels, { workspace, agents });
 	await until(offered.complete, (complete) => complete, server);
-	return { kind: "models", models: await offered.list!({}, server) };
+	const models = await offered.list!({}, server);
+	if (agents === "own") return { kind: "models", models };
+	const preset = (await readableDefaults(ctx, workspace))?.model;
+	const provider = models.find((row) => row.provider === preset?.provider);
+	if (preset && provider?.models.some((m) => m.model === preset.model)) {
+		return { kind: "models", models, defaultModel: preset };
+	}
+	// Coding's firstOffered: providers are nearest last.
+	const first = models.findLast((row) => row.models.length > 0);
+	if (!first) return { kind: "models", models };
+	return {
+		kind: "models", models,
+		defaultModel: { provider: first.provider, model: first.models[0]!.model, thinking: "medium" },
+	};
+}
+
+function messageParts({ text, images = [] }: Extract<Command, { op: "send" | "start" }>) {
+	const parts = [text, ...imageParts(images).flatMap((image) => ["\n", image])];
+	// Native submit counts each mention as @label. Reject invalid drafts before making a session.
+	const length = parts.reduce((n, part) => n + (typeof part === "string" ? part.length : 1 + part.label.length), 0);
+	if (length > SAID_MAX || (!text.trim() && !images.length)) throw new Error("Invalid message length.");
+	return parts;
+}
+
+async function start(ctx: Context, command: Extract<Command, { op: "start" }>, server: Context): Promise<Reply> {
+	const parts = messageParts(command);
+	const place = await ctx.get(Workspace, { workspace: command.workspace as WorkspaceId });
+	const make = sessionMaker(place);
+	const { workspace } = place.info.value;
+	const offered = await server.get(SessionModels, { workspace, agents: "new" });
+	if (!(await listOffers(offered, command.model, server))) throw new Error("Model unavailable.");
+	const defaults = await readableDefaults(ctx, workspace);
+	// Leave the location and any stricter privacy to the originating Pi's make-time defaults.
+	const { workspace: session } = await make({
+		kind: SessionWorkspace.name, name: "Session",
+		input: { model: command.model, nameFromFirstMessage: true, ...(defaults?.shared === false && { shared: false }) },
+	}, ctx);
+	try {
+		const chat = await ctx.get(AgentConversation, { session: session as SessionId, conversation: ROOT_MAIN });
+		if (!chat.submit) throw new Error("Cannot send to this session.");
+		await chat.submit({ parts, requestId: command.requestId, whenBusy: "followUp" }, ctx);
+		return { kind: "created", session };
+	} catch {
+		// The make committed. Keep the draft in this session rather than inviting a second make.
+		return { kind: "created", session, unsent: true };
+	}
 }
 
 async function conversationCommand(
@@ -68,8 +144,7 @@ async function conversationCommand(
 			}, server);
 			return;
 		}
-		const parts = [text, ...imageParts(images).flatMap((image) => ["\n", image])];
-		await chat.submit({ parts, requestId, whenBusy }, ctx);
+		await chat.submit({ parts: messageParts(command), requestId, whenBusy }, ctx);
 	} finally {
 		agent.release();
 	}
@@ -120,7 +195,11 @@ export async function execute(
 			await respond(ctx, access, command);
 			break;
 		case "models":
+			if (agent || ctx.principal?.kind !== "person") throw new Error("Only people can list models.");
 			return models(ctx, server, command.workspace);
+		case "start":
+			if (agent || ctx.principal?.kind !== "person") throw new Error("Only people can start sessions.");
+			return start(ctx, command, server);
 		case "create": {
 			const place = await ctx.get(Workspace, { workspace: command.workspace as WorkspaceId });
 			if (!place.makeWorkspace) throw new Error("Cannot create a session here.");

@@ -1,80 +1,33 @@
 import { CodeBlock, imageLinks, Markdown, type MarkdownComponents } from "@earendil-works/elanor-markdown/react";
-import { Button, Card, Chip, Composer, type ComposerValue, Dropdown, ImageGrid, ImageViewer, type ImageViewerItem, Input, Message } from "@earendil-works/elanor-react";
+import { Button, Card, Composer, ImageGrid, ImageViewer, type ImageViewerItem, Input, Message } from "@earendil-works/elanor-react";
 import { PI_WORKSPACE } from "@earendil-works/pi-roam/v1";
-import type { ModelChoice } from "@earendil-works/pi-roam/v1/harness";
-import { ComputerIcon, KeyboardArrowDownIcon, Menu, usePopup, useRegistry } from "@earendil-works/pi-roam/v1/web";
-import { ModelPicker } from "@earendil-works/pi-roam/v1/web/providers";
+import { ComputerIcon, KeyboardArrowDownIcon, Menu, usePageSlot, useRegistry } from "@earendil-works/pi-roam/v1/web";
 import { ComposerParts, TranscriptColumn, TranscriptDock } from "@earendil-works/pi-roam/v1/web/transcript";
-import { type CSSProperties, type ReactNode, memo, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { type CSSProperties, memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Activity, activityRows } from "./activity.tsx";
-import { SessionPanes } from "./panes.tsx";
-import { RequestDetail } from "./inbox.tsx";
 import type { Outcome, Peer } from "./contract.ts";
+import { RequestDetail } from "./inbox.tsx";
+import { SessionPanes } from "./panes.tsx";
+import { emptyDraft, FooterModel, formats, Prompt, Unsent, useModels } from "./prompt.tsx";
 import { type Command, type Line, raster } from "./protocol.ts";
 import type { SidebarGroups } from "./sidebar.ts";
 
 type Props = {
 	peer: Peer;
 	groups: SidebarGroups;
-	session?: string;
+	session: string;
 	online: boolean;
 	call: (command: Command) => Promise<Outcome>;
-	open: (session: string) => void;
 	close: () => void;
 	refresh: () => void;
 };
 
 type View = Extract<Outcome, { kind: "view" }>;
-type Models = Extract<Outcome, { kind: "models" }>["models"];
 type Picture = NonNullable<Line["images"]>[number];
-const formats = ["image/png", "image/jpeg", "image/gif", "image/webp"];
 const row: CSSProperties = { display: "flex", alignItems: "center", flexWrap: "wrap", gap: 8 };
 const column: CSSProperties = { width: "100%", maxWidth: "48rem", marginInline: "auto", padding: 12 };
 const quiet: CSSProperties = { color: "var(--semantic-color-text-secondary)", font: "var(--semantic-typography-ui-secondary)" };
 const truncate: CSSProperties = { overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" };
-const createForm: CSSProperties = {
-	...column, display: "grid", gap: 12, gridTemplateColumns: "minmax(0, 1fr)", maxWidth: "26rem", marginBlock: "auto",
-};
-
-function Picker({ label, items, value, disabled, pick }: {
-	label: string;
-	items: { label: string; value: string }[];
-	value: string;
-	disabled: boolean;
-	pick: (value: string) => void;
-}) {
-	const popup = usePopup();
-	return (
-		<Dropdown.Root<string> items={items} value={value} disabled={disabled} open={popup.open}
-			onOpenChange={popup.onOpenChange} onValueChange={(next) => next !== null && next !== value && pick(next)}>
-			<Dropdown.Trigger aria-label={label} density="compact" style={{ maxWidth: "100%" }}>
-				<Dropdown.Value /><Dropdown.Icon />
-			</Dropdown.Trigger>
-			<Dropdown.Portal>
-				<Dropdown.Positioner>
-					<Dropdown.Popup>
-						<Dropdown.List>
-							{items.map((item) => (
-								<Dropdown.Item key={item.value} value={item.value}>
-									<Dropdown.ItemText>{item.label}</Dropdown.ItemText><Dropdown.ItemIndicator />
-								</Dropdown.Item>
-							))}
-						</Dropdown.List>
-					</Dropdown.Popup>
-				</Dropdown.Positioner>
-			</Dropdown.Portal>
-		</Dropdown.Root>
-	);
-}
-
-function readPicture(file: File): Promise<Picture & { size: number }> {
-	return new Promise((resolve, reject) => {
-		const reader = new FileReader();
-		reader.onload = () => resolve({ size: file.size, mimeType: file.type, data: String(reader.result).split(",")[1] });
-		reader.onerror = reject;
-		reader.readAsDataURL(file);
-	});
-}
 
 function Pictures({ images }: { images: Picture[] }) {
 	const [handle] = useState(() => ImageViewer.createHandle());
@@ -163,7 +116,7 @@ const markdown: Partial<MarkdownComponents> = {
 	diagram: ({ source }) => <CodeBlock code={source} language="mermaid" open={false} />,
 };
 
-const Entry = memo(function Entry({ id, role, text, pending, images, steps, call, session }: Line & Pick<Props, "call" | "session">) {
+const Entry = memo(function Entry({ id, role, text, pending, images, steps, call, session }: Line & Pick<Props, "call"> & { session?: string }) {
 	const pictures = images?.length ? <Pictures images={images} /> : null;
 	if (role === "user") return (
 		<Message.Root align="end" aria-label="User" pending={pending}>
@@ -201,12 +154,12 @@ function useView({ session, call, online }: Props) {
 	const [error, setError] = useState("");
 	const [revision, setRevision] = useState(0);
 	useEffect(() => {
-		if (!session || !online) return;
+		if (!online) return;
 		let active = true;
 		let timer: number;
 		async function poll() {
 			if (document.hidden) return;
-			const result = await call({ op: "view", session: session! }).catch(failure);
+			const result = await call({ op: "view", session }).catch(failure);
 			if (!active) return;
 			if (result.kind === "view") setView((previous) => latest(previous, result));
 			setError("message" in result ? result.message : "");
@@ -314,12 +267,6 @@ function SessionMenu({ peer, title, disabled, edit, close }: {
 	);
 }
 
-function FooterModel(props: { models: Models | undefined; value: ModelChoice | null; onChange?: (model: ModelChoice) => void }) {
-	const actions = Composer.useActions();
-	const touch = window.matchMedia("(pointer: coarse)").matches;
-	return <ModelPicker {...props} variant="ghost" returnFocus={touch ? undefined : () => actions.focus({ at: "caret" })} />;
-}
-
 // Diff Support observes Markdown in its nearest composer scope. Do not mount arbitrary
 // local composer extensions or hand them a remote session as if it were a local one.
 function DiffSupport() {
@@ -331,128 +278,25 @@ function DiffSupport() {
 		insert={(value) => { if (typeof value === "string") actions.insert(value); }} />;
 }
 
-// Keep drafts and attachments in memory. Pi's session-bound composer uploads to a local workspace.
-function Prompt({ working, disabled, send, stop, footer }: {
-	footer: ReactNode;
-	working: boolean;
-	disabled: boolean;
-	send: (content: Omit<Extract<Command, { op: "send" }>, "op" | "session">) => Promise<boolean>;
-	stop: () => void;
-}) {
-	const [draft, setDraft] = useState<ComposerValue>([]);
-	const [pictures, setPictures] = useState<(Picture & { size: number })[]>([]);
-	const [reading, setReading] = useState(false);
-	const [error, setError] = useState("");
-	const [whenBusy, setWhenBusy] = useState<"followUp" | "steer">("followUp");
-	const request = useRef<string | undefined>(undefined);
-	function edit(value: ComposerValue) {
-		request.current = undefined;
-		setDraft(value);
-		setError("");
-	}
-	async function attach(files: File[]) {
-		const bytes = [...pictures, ...files].reduce((total, file) => total + file.size, 0);
-		if (files.some((file) => !formats.includes(file.type)) || files.length + pictures.length > 4 || bytes > 6 * 1024 * 1024) {
-			setError("Attach up to four PNG, JPEG, GIF or WebP images, 6 MiB total.");
-			return;
-		}
-		setReading(true);
-		try {
-			setPictures([...pictures, ...await Promise.all(files.map(readPicture))]);
-			edit(draft);
-		} catch {
-			setError("Could not read the selected images.");
-		} finally {
-			setReading(false);
-		}
-	}
-	async function submit(value: ComposerValue) {
-		const text = value.join("");
-		if (disabled || reading || (!text.trim() && !pictures.length)) return;
-		// Reuse the request ID for a retry if the reply was lost but the draft is unchanged.
-		request.current ??= crypto.randomUUID();
-		const images = pictures.map(({ mimeType, data }) => ({ mimeType, data }));
-		if (await send({ text, requestId: request.current, images, whenBusy })) {
-			edit([]);
-			setPictures([]);
-			setWhenBusy("followUp");
-		}
-	}
-	const empty = !draft.join("").trim() && !pictures.length;
-	return (
-		<Composer.Root value={draft} toText={(value) => value.join("")} onValueChange={edit}
-			onAttach={attach} onSubmit={submit} readOnly={disabled || reading}>
-			<Composer.Panel style={{
-				"--composer-hang": "calc(var(--transcript-composer-hang, 0) * var(--composer-text-inset))",
-				paddingBlock: "var(--semantic-dimension-space-padding-small)",
-			} as CSSProperties} onKeyDown={(event) => {
-				if (event.key === "Escape" && working && empty && !disabled && !event.nativeEvent.isComposing && !event.defaultPrevented) {
-					event.preventDefault();
-					stop();
-				}
-			}}>
-				{error && <div role="alert">{error}</div>}
-				{pictures.length > 0 && <div style={row}>{pictures.map(({ mimeType, data }, index) => (
-					<Chip.Root key={index}>
-						<img alt={`Image ${index + 1}`} height={20} src={`data:${mimeType};base64,${data}`} />
-						<Chip.Remove aria-label={`Remove image ${index + 1}`} disabled={disabled || reading} onClick={() => {
-							setPictures(pictures.filter((_, n) => n !== index));
-							edit(draft);
-						}} />
-					</Chip.Root>
-				))}</div>}
-				<Composer.InputGroup>
-					<Composer.Prompt aria-label="Message" placeholder="Message Pi…" />
-					<Composer.Controls style={{ justifyContent: "flex-end" }}>
-						<Composer.Attach style={{ marginInlineEnd: "auto" }} multiple accept={formats.join(",")} aria-label="Attach images" />
-						{working && !empty && <Picker label="Send while working" value={whenBusy} disabled={disabled}
-							items={[{ value: "followUp", label: "Follow up" }, { value: "steer", label: "Steer" }]}
-							pick={(next) => {
-								setWhenBusy(next === "steer" ? "steer" : "followUp");
-								request.current = undefined;
-							}} />}
-						{working && empty
-							? <Composer.Stop aria-label="Stop" disabled={disabled} onClick={stop} />
-							: <Composer.Submit aria-label="Send" disabled={empty || disabled || reading} />}
-					</Composer.Controls>
-				</Composer.InputGroup>
-				<Composer.Footer style={{ flexWrap: "wrap" }}>{footer}</Composer.Footer>
-			</Composer.Panel>
-		</Composer.Root>
-	);
-}
-
 export function RemotePanel(props: Props) {
-	const { peer, groups, session, online, call, open, close, refresh } = props;
-	const [selectedProject, setProject] = useState<string>();
-	const project = selectedProject ?? groups[0]?.id ?? "";
-	const group = session ? groups.find((item) => item.sessions.some((row) => row.id === session))
-		: groups.find((item) => item.id === project);
+	const { peer, groups, session, online, call, close, refresh } = props;
+	const [unsent, clear] = usePageSlot(Unsent, `${peer.id}:${session}`);
+	const [draft, change] = useState(unsent ?? emptyDraft);
+	useEffect(() => { if (unsent) clear(undefined); }, [unsent, clear]);
+	const group = groups.find((item) => item.sessions.some((row) => row.id === session));
 	const current = group?.sessions.find((item) => item.id === session);
 	const [name, setName] = useState("");
 	const [editing, setEditing] = useState<"rename" | "archive">();
-	const [model, setModel] = useState<ModelChoice>();
-	const [models, setModels] = useState<Models | null>();
-	const [retryModels, setRetryModels] = useState(0);
+	const { offer, retryModels } = useModels(call, online ? session : undefined);
 	const [pending, setPending] = useState<Command["op"]>();
-	const [error, setError] = useState("");
+	const [error, setError] = useState(unsent ? "Session created, but the message was not confirmed. Check before resending." : "");
 	const { view, error: viewError, setView, reload } = useView(props);
-	const workspace = session ?? group?.id;
 	const disabled = !online || !!pending;
 	const mounted = useRef(true);
 	useEffect(() => {
 		mounted.current = true;
 		return () => { mounted.current = false; };
 	}, []);
-	useEffect(() => {
-		setModels(undefined);
-		if (!online || workspace === undefined) return;
-		let active = true;
-		call({ op: "models", workspace }).catch(failure).then((result) => {
-			if (active) setModels(result.kind === "models" ? result.models : null);
-		});
-		return () => { active = false; };
-	}, [online, workspace, call, retryModels]);
 
 	async function run(command: Command) {
 		if (disabled) return false;
@@ -471,8 +315,7 @@ export function RemotePanel(props: Props) {
 			return true;
 		}
 		refresh();
-		if (result.kind === "created") open(result.session);
-		else if (command.op === "archive") close();
+		if (command.op === "archive") close();
 		else {
 			setEditing(undefined);
 			reload();
@@ -480,7 +323,7 @@ export function RemotePanel(props: Props) {
 		return true;
 	}
 
-	const retry = <Button hierarchy="tertiary" onClick={() => setRetryModels((n) => n + 1)}>Retry loading models</Button>;
+	const retry = <Button hierarchy="tertiary" onClick={retryModels}>Retry loading models</Button>;
 	const issue = !online ? "Remote Pi is offline." : error || viewError;
 	return (
 		<section aria-label="Remote session" data-attach-drop="" style={{ display: "flex", flexDirection: "column", width: "100%", height: "100%",
@@ -489,42 +332,31 @@ export function RemotePanel(props: Props) {
 				{issue}
 				<Button hierarchy="tertiary" onClick={() => { setError(""); refresh(); reload(); }}>Refresh</Button>
 			</div>}
-			{session && editing === "archive" && <div style={{ ...column, ...row }}>
+			{editing === "archive" && <div style={{ ...column, ...row }}>
 				<strong>Archive this session on {peer.name}?</strong>
 				<Button semantic="negative" disabled={disabled} onClick={() => run({ op: "archive", session })}>Archive</Button>
 				<Button hierarchy="secondary" onClick={() => setEditing(undefined)}>Cancel</Button>
 			</div>}
-			{(!session || editing === "rename") && <form style={{ ...(session ? { ...column, ...row } : createForm), overflowY: "auto" }} onSubmit={(event) => {
+			{editing === "rename" && <form style={{ ...column, ...row }} onSubmit={(event) => {
 				event.preventDefault();
-				if (!name.trim() || !group) return;
-				void run(session ? { op: "rename", session, name: name.trim() }
-					: { op: "create", workspace: group.id, name: name.trim(), ...(model && { model }) });
+				if (name.trim()) void run({ op: "rename", session, name: name.trim() });
 			}}>
-				{!session && <strong>Start a session on {peer.name}</strong>}
 				<Input style={{ flex: "1 1 14rem", minWidth: 0 }} aria-label="Session name" placeholder="Session name"
 					value={name} onValueChange={setName} maxLength={200} required />
-				{!session && <>
-					<span style={quiet}>Project</span>
-					<Picker label="Project" value={project} disabled={disabled}
-						items={groups.map(({ id, name }) => ({ label: name, value: id }))}
-						pick={(next) => { setProject(next); setModel(undefined); }} />
-					{models === null ? retry : <ModelPicker models={models} value={model ?? null}
-						onChange={disabled ? undefined : setModel} onNone={() => setModel(undefined)} />}
-				</>}
-				<Button type="submit" disabled={disabled || !group || !name.trim()}>{session ? "Save" : "Create session"}</Button>
-				<Button type="button" hierarchy="secondary" onClick={() => session ? setEditing(undefined) : close()}>Cancel</Button>
+				<Button type="submit" disabled={disabled || !name.trim()}>Save</Button>
+				<Button type="button" hierarchy="secondary" onClick={() => setEditing(undefined)}>Cancel</Button>
 			</form>}
-			{session && <SessionPanes session={session} call={call} peer={peer} access={view?.panes} online={online && !viewError}>
+			<SessionPanes session={session} call={call} peer={peer} access={view?.panes} online={online && !viewError}>
 				<Transcript view={view} loading={pending === "view"} disabled={disabled || !!viewError}
 					online={online && !viewError} session={session} peer={peer} call={call} refresh={() => { refresh(); reload(); }}
 					older={(before) => run({ op: "view", session, before })} />
 				<TranscriptDock>
-					<Prompt working={!!view?.working} disabled={disabled || !view || !!viewError}
+					<Prompt draft={draft} change={change} working={!!view?.working} disabled={disabled || !view || !!viewError}
 						send={(content) => run({ op: "send", session, ...content })} stop={() => run({ op: "stop", session })}
 						footer={<>
 							<DiffSupport />
 							<div style={{ display: "flex", alignItems: "baseline", gap: "inherit", minWidth: 0 }}>
-								{models === null ? retry : <FooterModel models={models} value={view?.model ?? null}
+								{offer === null ? retry : <FooterModel models={offer?.models} value={view?.model ?? null}
 									onChange={disabled || !view ? undefined : (model) => void run({ op: "model", session, model })} />}
 							</div>
 							<div style={{ marginInlineStart: "auto", minWidth: 0, maxWidth: "100%" }}>
@@ -536,7 +368,7 @@ export function RemotePanel(props: Props) {
 							</div>
 						</>} />
 				</TranscriptDock>
-			</SessionPanes>}
+			</SessionPanes>
 		</section>
 	);
 }

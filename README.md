@@ -10,7 +10,7 @@ Use Pi Roam 1.10 or 1.11 on both ends. Install the same plugin revision on
 each Pi. From a checkout on each machine, with that Pi running:
 
 ```sh
-npm ci --omit=dev --ignore-scripts
+npm ci --omit=dev --legacy-peer-deps --ignore-scripts
 pi-roam plugin install "$PWD"
 ```
 
@@ -37,9 +37,27 @@ Pi keeps a verifier. **Revoke** on the granting Pi stops future requests.
 
 ## Use
 
-Expand a Pi and a project to open a conversation. Use **+** beside the Pi
-to select a project and model for a new session. Each conversation has a local
-Pi address. Back, Forward and reload work across local and remote sessions.
+Choose **New** in Coding. **This Pi** keeps the native local composer.
+Select a paired Pi beside the model picker to use that Pi's projects, models
+and defaults. **+** beside a remote Pi starts at Global. **+** beside a
+remote project and **New session here** in a session's menu preselect the
+project. Nothing is created until you send. The first message names the session.
+
+Plain text follows the Pi selector. Remote drafts and attached images stay in
+page memory, not on disk. Remove local chips or attachments before switching
+to another Pi, and remote images before returning to This Pi. If the destination
+already has a draft, open it from the sidebar rather than overwriting it.
+If a first send isn't confirmed, check the remote sidebar before retrying.
+
+With a [Quick Session](https://github.com/rolandkakonyi/pi-roam-quick-session)
+build supporting project sources, **Cmd+K** (**Ctrl+K**) → **New session in
+project…** also searches by remote project or Pi name. Remote picks share
+the five recent destinations with local projects. Quick Session saves their
+IDs on the device. Offline destinations are disabled. The sidebar shortcuts
+and Pi selector work without Quick Session enabled.
+
+Expand a Pi and a project to open a conversation. Each conversation has a
+local Pi address. Back, Forward and reload work across local and remote sessions.
 The address identifies the pairing and session, but grants no access.
 
 Open a session row’s **…** menu, right-click the row or press Shift+F10

@@ -11,7 +11,9 @@ export async function isolatedPi(t: TestContext, extra: string[] = []) {
 	for (const file of await readdir(".")) {
 		if (file === "plugin.json" || file === "package.json" || /\.(tsx?|css)$/.test(file)) await cp(file, join(plugin, file));
 	}
-	await cp("node_modules/@xterm", join(plugin, "node_modules", "@xterm"), { recursive: true, dereference: true });
+	for (const name of ["@xterm", "pi-roam-quick-session"]) {
+		await cp(join("node_modules", name), join(plugin, "node_modules", name), { recursive: true, dereference: true });
+	}
 	const server = await testServer({ plugins: [plugin, ...extra] }, context);
 	t.after(() => server.close(context));
 	return server;
