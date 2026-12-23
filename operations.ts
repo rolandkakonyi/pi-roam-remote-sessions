@@ -8,9 +8,11 @@ import {
 	Workspace,
 	type WorkspaceId,
 } from "@earendil-works/pi-roam/v1";
+import type { MachineKeep } from "@earendil-works/pi-roam/v1/server/environments";
 import { SessionModels } from "@earendil-works/pi-roam/v1/providers";
 import { AgentConversation, SessionControl, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import { imageParts } from "./image.ts";
+import { preview } from "./previews.ts";
 import { inboxPage, respond } from "./requests.ts";
 import type { Command, InboxAccess, Reply } from "./protocol.ts";
 import { getAgent, readView } from "./read-view.ts";
@@ -71,7 +73,7 @@ async function conversationCommand(
 }
 
 export async function execute(
-	ctx: Context, command: Command, server: Context, agent?: Agent, inbox?: InboxAccess,
+	ctx: Context, command: Command, server: Context, agent?: Agent, inbox?: InboxAccess, machines?: MachineKeep,
 ): Promise<Reply> {
 	const access = agent ? undefined : inbox;
 	switch (command.op) {
@@ -82,6 +84,9 @@ export async function execute(
 			const waiting = await (await ctx.get(RequestInbox, {})).count({}, ctx);
 			return { kind: "index", groups, waiting };
 		}
+		case "preview":
+			if (agent || !machines) throw new Error("Image previews unavailable.");
+			return preview(ctx, server, machines, command);
 		case "inbox":
 			if (!access) throw new Error("Inbox access is disabled.");
 			return inboxPage(ctx, access, command.after);

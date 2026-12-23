@@ -49,6 +49,18 @@ Consecutive tool calls share an activity row. Expand it for tool names and
 statuses. Tool arguments, raw text results and private reasoning stay on the
 originating Pi. Open that Pi for its full steps view and other tools.
 
+Assistant replies can preview image files from the remote session, for example
+`![Plot](plot.png)` or a backticked path. Select a thumbnail to zoom, browse
+or download. The originating Pi resolves relative paths against the main
+conversation's current folder and absolute paths on its machine. It reads
+the current files using the granting owner's file permissions. Only pair
+with someone you trust to see images referenced in those replies.
+
+The first eight distinct PNG, JPEG, GIF, WebP, AVIF, BMP or ICO references
+per reply are eligible, up to 6 MiB per file. Missing or invalid images are
+skipped. Previews never fetch external URLs and are not available through
+delegated agent tools. Reopen the session to refresh changed files.
+
 The sidebar polls for changes and reconnects automatically. When a Pi is
 offline, its actions are disabled. The local index keeps only project and
 session IDs, names and last-known status. Viewing a conversation does not

@@ -1,5 +1,5 @@
 import { CodeBlock, imageLinks, Markdown, type MarkdownComponents } from "@earendil-works/elanor-markdown/react";
-import { Button, Card, Chip, Composer, type ComposerValue, Dropdown, ImageViewer, Input, Message } from "@earendil-works/elanor-react";
+import { Button, Card, Chip, Composer, type ComposerValue, Dropdown, ImageGrid, ImageViewer, type ImageViewerItem, Input, Message } from "@earendil-works/elanor-react";
 import type { ModelChoice } from "@earendil-works/pi-roam/v1/harness";
 import { ComputerIcon, KeyboardArrowDownIcon, Menu, usePopup } from "@earendil-works/pi-roam/v1/web";
 import { ModelPicker } from "@earendil-works/pi-roam/v1/web/providers";
@@ -8,7 +8,7 @@ import { type CSSProperties, type ReactNode, memo, useEffect, useLayoutEffect, u
 import { Activity, activityRows } from "./activity.tsx";
 import { RequestDetail } from "./inbox.tsx";
 import type { Outcome, Peer } from "./contract.ts";
-import type { Command, Line } from "./protocol.ts";
+import { type Command, type Line, raster } from "./protocol.ts";
 import type { SidebarGroups } from "./sidebar.ts";
 
 type Props = {
@@ -101,13 +101,67 @@ function Pictures({ images }: { images: Picture[] }) {
 	);
 }
 
-// Keep Elanor’s checked links and escaped HTML. Only explicit raster attachments load as images.
+type GalleryProps = Pick<Props, "call"> & { session: string; entry: number };
+
+function AnswerGallery({ session, entry, call }: GalleryProps) {
+	const [handle] = useState(() => ImageViewer.createHandle<ImageViewerItem>());
+	const [items, setItems] = useState<ImageViewerItem[]>([]);
+	useEffect(() => {
+		let active = true;
+		async function load() {
+			const shown: ImageViewerItem[] = [];
+			for (let index = 0; active; index++) {
+				const result = await call({ op: "preview", session, entry, index }).catch(failure);
+				if (!active || result.kind !== "preview") break;
+				if (result.picture) {
+					const { filename, alt, data, mimeType } = result.picture;
+					const image = new Image();
+					image.src = `data:${mimeType};base64,${data}`;
+					const decoded = await image.decode().then(() => true, () => false);
+					if (active && decoded) {
+						shown.push({ src: image.src, filename, alt, width: image.naturalWidth, height: image.naturalHeight });
+						setItems([...shown]);
+					}
+				}
+				if (result.next !== index + 1) break;
+			}
+		}
+		void load();
+		return () => { active = false; };
+	}, [session, entry, call]);
+
+	if (!items.length) return null;
+	return <>
+		<ImageGrid.Root data-remote-gallery="" style={{ marginBlock: "0.75em" }}>
+			{items.map(({ src, alt, width, height }, index) => (
+				<ImageGrid.Item key={index} render={<ImageViewer.Trigger handle={handle} pictures={items} index={index} />}>
+					<ImageGrid.Image src={src} alt={alt} width={width} height={height} />
+				</ImageGrid.Item>
+			))}
+		</ImageGrid.Root>
+		<ImageViewer.Root handle={handle}>
+			<ImageViewer.Popup data-remote-viewer="" zoom={{}}>
+				<ImageViewer.Picture />
+				<ImageViewer.Actions><ImageViewer.Download /></ImageViewer.Actions>
+				<ImageViewer.Close />
+				{items.length > 1 && <><ImageViewer.Previous /><ImageViewer.Next /></>}
+			</ImageViewer.Popup>
+		</ImageViewer.Root>
+	</>;
+}
+
+// Only a hint to request previews. The originating Pi parses and validates the committed reply.
+function mayHavePictures(text: string) {
+	return text.includes("![") || (text.includes("`") && text.split("`").some((part) => raster.test(part)));
+}
+
+// Keep Elanor’s checked links and escaped HTML. Never load a URL from the answer.
 const markdown: Partial<MarkdownComponents> = {
 	...imageLinks,
 	diagram: ({ source }) => <CodeBlock code={source} language="mermaid" open={false} />,
 };
 
-const Entry = memo(function Entry({ role, text, pending, images, steps }: Line) {
+const Entry = memo(function Entry({ id, role, text, pending, images, steps, call, session }: Line & Pick<Props, "call" | "session">) {
 	const pictures = images?.length ? <Pictures images={images} /> : null;
 	if (role === "user") return (
 		<Message.Root align="end" aria-label="User" pending={pending}>
@@ -119,6 +173,8 @@ const Entry = memo(function Entry({ role, text, pending, images, steps }: Line) 
 		<div>
 			<Markdown text={text} writing={pending} components={markdown} breaks />
 			{pictures}
+			{session && id > 0 && !pending && mayHavePictures(text) &&
+				<AnswerGallery session={session} entry={id} call={call} />}
 		</div>
 	);
 	if (role === "tool" && steps?.length) return <div><Activity steps={steps} />{pictures}</div>;
@@ -168,7 +224,9 @@ function useView({ session, call, online }: Props) {
 	return { view, error, reload: () => setRevision((n) => n + 1), setView };
 }
 
-function Transcript({ view, loading, disabled, older, peer, call, refresh, online }: Pick<Props, "peer" | "call" | "refresh" | "online"> & {
+function Transcript({
+	view, loading, disabled, older, peer, call, refresh, online, session,
+}: Pick<Props, "peer" | "call" | "refresh" | "online" | "session"> & {
 	view?: View;
 	loading: boolean;
 	disabled: boolean;
@@ -214,7 +272,7 @@ function Transcript({ view, loading, disabled, older, peer, call, refresh, onlin
 								<RequestDetail item={line.request} peer={peer} call={call} refresh={refresh} />
 							)}
 						</Card>
-					) : <Entry key={line.id} {...line} />)}
+					) : <Entry key={line.id} {...line} call={call} session={online ? session : undefined} />)}
 					{!view && !disabled && <div style={quiet}>Loading conversation…</div>}
 					{view && !view.entries.length && !view.working && <div style={{ ...quiet, textAlign: "center" }}>Start of conversation</div>}
 					{view?.working && !view.entries.some((line) => line.pending && line.steps) && <div role="status" style={quiet}>Working…</div>}
@@ -445,7 +503,7 @@ export function RemotePanel(props: Props) {
 			</form>}
 			{session && <>
 				<Transcript view={view} loading={pending === "view"} disabled={disabled || !!viewError}
-					online={online && !viewError} peer={peer} call={call} refresh={() => { refresh(); reload(); }}
+					online={online && !viewError} session={session} peer={peer} call={call} refresh={() => { refresh(); reload(); }}
 					older={(before) => run({ op: "view", session, before })} />
 				<TranscriptDock>
 					<Prompt working={!!view?.working} disabled={disabled || !view || !!viewError}

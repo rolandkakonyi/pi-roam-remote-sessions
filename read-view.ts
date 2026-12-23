@@ -40,7 +40,7 @@ export async function getAgent(ctx: Context, session: string) {
 	}
 }
 
-function words(parts: readonly { type: string; text?: string }[]) {
+export function words(parts: readonly { type: string; text?: string }[]) {
 	return parts.filter((part) => part.type === "text").map((part) => part.text).join("\n\n");
 }
 

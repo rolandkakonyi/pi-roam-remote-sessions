@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { once } from "node:events";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, truncate, writeFile } from "node:fs/promises";
 import { request } from "node:http";
 import { createServer } from "node:https";
 import { tmpdir } from "node:os";
@@ -9,8 +9,9 @@ import { join } from "node:path";
 import { it, type TestContext } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { getCACertificates, setDefaultCACertificates } from "node:tls";
-import { BACKGROUND_CONTEXT as context, PI_WORKSPACE, Question, Request, type RequestId, type SessionId, SIGN_IN_STORAGE, Workspace } from "@earendil-works/pi-roam/v1";
-import { makeWorkspace, Things } from "@earendil-works/pi-roam/v1/server";
+import { BACKGROUND_CONTEXT as context, PI_WORKSPACE, Question, Request, type RequestId, type SessionId, SIGN_IN_STORAGE, until, Workspace } from "@earendil-works/pi-roam/v1";
+import { ThisDevice } from "@earendil-works/pi-roam/v1/environments";
+import { makeWorkspace, OneThing, Things } from "@earendil-works/pi-roam/v1/server";
 import { SignIns } from "@earendil-works/pi-roam/v1/server/sign-in";
 import type { ModelId } from "@earendil-works/pi-roam/v1/providers";
 import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
@@ -22,6 +23,7 @@ import { Pairing } from "../contract.ts";
 import { Delegation } from "../delegation-contract.ts";
 import type { Command } from "../protocol.ts";
 import { execute } from "../operations.ts";
+import { references } from "../previews.ts";
 import { inlineRequest } from "../requests.ts";
 import { httpsOrigin } from "../transport.ts";
 import { isolatedPi } from "./pi.ts";
@@ -367,6 +369,84 @@ async function signedInBrowser(t: TestContext, local: TestServer) {
 	await browser.evaluate(`localStorage.setItem(${JSON.stringify(SIGN_IN_STORAGE)}, ${JSON.stringify(token)})`);
 	return { browser, origin };
 }
+
+it("selects only local raster references and preserves Markdown order", () => {
+	assert.deepEqual(references([
+		"`plot.png` ![Next](chart%20two.jpeg) ![Plot](plot.png)",
+		"![bad](%zz.png) ![web](https%3A//example.test/a.gif) ![shared](%2f%2fhost/share.png)",
+		"`file:///photo.jpg` `open photo.jpg` [link](other.bmp) ![](vector.svg)",
+		"\n\n```\n`ignored.png`\n```",
+	].join("\n")), [["plot.png", "Plot"], ["chart two.jpeg", "Next"]]);
+});
+
+it("previews remote answer files in place without exposing general file reads", { skip: BROWSER_SKIP }, async (t) => {
+	const remote = await destination(t);
+	const local = await isolatedPi(t);
+	const granting = await (await asOwner(remote.pi)).get(Pairing, {}, context);
+	const pairing = await (await asOwner(local)).get(Pairing, {}, context);
+	const { code } = await granting.invite({}, context);
+	await pairing.connect({ origin: remote.origin, code, name: "Studio", label: "Desk" }, context);
+	const { id } = (await pairing.peers({}, context)).outgoing[0]!;
+	const call = (command: Command) => pairing.call({ id, command }, context);
+	const store = await thingsStore(remote.pi.host, context);
+	const by = await owner(remote.pi, context);
+	const folder = await mkdtemp(join(tmpdir(), "answer-gallery-"));
+	t.after(() => rm(folder, { recursive: true, force: true }));
+	const pixel = Buffer.from("R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==", "base64");
+	await writeFile(join(folder, "chart one.gif"), pixel);
+	await writeFile(join(folder, "two.gif"), pixel);
+	await writeFile(join(folder, "invalid.png"), "plain text");
+	await writeFile(join(folder, "oversize.gif"), pixel);
+	await truncate(join(folder, "oversize.gif"), 6 * 1024 * 1024 + 1);
+	const machine = await remote.pi.host.root(async (ctx) =>
+		until((await ctx.get(OneThing, { kind: ThisDevice.name })).thing, (value) => value !== "", ctx), context);
+	const provider = await testModelProvider(remote.pi, { workspace: store.pi, by, script: [
+		`![Chart](chart%20one.gif) ![](gone.png) ![](invalid.png) ![](oversize.gif) \`${join(folder, "two.gif")}\``,
+	] }, context);
+	const session = await store.makeWorkspace({
+		kind: SessionWorkspace.name, workspace: store.pi, name: "Figures", by: { kind: "person", person: by.person },
+		input: { model: { provider, model: "faux-1", thinking: "off" }, location: { kind: "folder", location: { machine, folder } } },
+	}, context);
+	assert.equal((await call({ op: "send", session, text: "![User](two.gif)", requestId: "charts" })).kind, "ok");
+	let view = await call({ op: "view", session });
+	const deadline = Date.now() + 12_000;
+	while (view.kind === "view" && !view.entries.some((line) => line.id > 0 && line.role === "assistant")) {
+		if (Date.now() > deadline) assert.fail("Missing assistant reply");
+		await delay(100);
+		view = await call({ op: "view", session });
+	}
+	assert.equal(view.kind, "view");
+	const preview = (entry: number, index: number) => call({ op: "preview", session, entry, index });
+	const user = view.entries.find((line) => line.role === "user")!;
+	const answer = view.entries.find((line) => line.role === "assistant")!;
+	assert.deepEqual(await preview(user.id, 0), { kind: "preview" });
+	assert.deepEqual(await preview(answer.id + 100, 0), { kind: "preview" });
+	assert.deepEqual(await preview(answer.id, 0), { kind: "preview", next: 1, picture: {
+		filename: "chart one.gif", alt: "Chart", mimeType: "image/gif", data: pixel.toString("base64"),
+	} });
+	for (const index of [1, 2, 3]) assert.deepEqual(await preview(answer.id, index), { kind: "preview", next: index + 1 });
+	const { browser, origin } = await signedInBrowser(t, local);
+	await browser.open(origin + "/?app=pi.coding.app");
+	await browser.click('aside button[title^="Figures · "]');
+	const grid = "[data-remote-gallery]";
+	await browser.wait(`document.querySelectorAll("${grid} img").length === 2`);
+	assert.deepEqual(await browser.evaluate(`Array.from(document.querySelectorAll("${grid} img"), im => im.alt)`), ["Chart", "two.gif"]);
+	const route = await browser.evaluate("location.href");
+	await browser.click(grid + " button");
+	await browser.wait('document.querySelector(\'[data-remote-viewer] img[alt="Chart"]\')');
+	await browser.call("Input.dispatchKeyEvent", { type: "keyDown", key: "ArrowRight", code: "ArrowRight" });
+	await browser.wait('document.querySelector(\'[data-remote-viewer] img[alt="two.gif"]\')');
+	await browser.escape();
+	await browser.wait('!document.querySelector("[data-remote-viewer]")');
+	assert.equal(await browser.evaluate("location.href"), route);
+	await writeFile(join(folder, "chart one.gif"), "no longer an image");
+	await browser.reload();
+	await browser.wait(`document.querySelector('${grid} img[alt="two.gif"]')`);
+	assert.equal(await browser.evaluate(`document.querySelectorAll("${grid} img").length`), 1);
+	await granting.remove({ id: (await granting.peers({}, context)).incoming[0]!.id }, context);
+	assert.equal((await preview(answer.id, 4)).kind, "revoked");
+	assert.deepEqual(browser.errors, []);
+});
 
 it("handles an inline question and confirms an Admin decision in the remote Inbox", { skip: BROWSER_SKIP }, async (t) => {
 	const { local, remote, target, call, workspace } = await reviewFixture(t);

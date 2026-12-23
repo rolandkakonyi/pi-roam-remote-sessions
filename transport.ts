@@ -3,6 +3,7 @@ import {
 	type Static, str, union,
 } from "@earendil-works/pi-roam/v1";
 import { Http, type HttpResponse, People, ServerRuntime } from "@earendil-works/pi-roam/v1/server";
+import { MachineConnections } from "@earendil-works/pi-roam/v1/server/environments";
 import type { Outcome } from "./contract.ts";
 import type { Invitations } from "./invitations.ts";
 import { execute } from "./operations.ts";
@@ -82,6 +83,7 @@ function answer(status: number, value: string | Reply | { token: string }): Http
 export function serveEndpoint(host: FacetHost<PiRoamPrincipal>, peers: Peers, invitations: Invitations) {
 	contribute(host, remoteSessions.id("endpoint"), (self) => {
 		const runtime = self.registry(ServerRuntime);
+		const machines = self.registry(MachineConnections);
 
 		async function handle(request: Request, ctx: Ctx<PiRoamPrincipal>) {
 			if (request.kind === "pair") {
@@ -99,7 +101,7 @@ export function serveEndpoint(host: FacetHost<PiRoamPrincipal>, peers: Peers, in
 			if (agent && !["index", "view", "create", "send", "stop"].includes(command.op)) return answer(400, "invalid");
 			// A grant acts only as the person who issued it, never as the server's default owner.
 			const reply = await runtime.value.host.root(
-				(caller) => execute(caller, command, ctx, agent, grant.inbox), ctx, { principal: { kind: "person", ...owner } },
+				(caller) => execute(caller, command, ctx, agent, grant.inbox, machines.value), ctx, { principal: { kind: "person", ...owner } },
 			);
 			return answer(200, reply);
 		}

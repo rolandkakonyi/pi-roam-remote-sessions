@@ -6,6 +6,8 @@
 	"description": "List and manage sessions on other Pi Roam servers from the Coding sidebar.",
 	"requires": [
 		"pi.coding",
+		"pi.environments",
+		"pi.files",
 		"pi.sessions",
 		"pi.secrets",
 		"pi.harness",

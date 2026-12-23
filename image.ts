@@ -12,16 +12,20 @@ type Image = Static<typeof Image>;
 // A person's native submit takes text and mentions. Keep images in the message, not in the project.
 export const RemoteImage = defineMentionType(remoteSessions.id("image"), Image);
 
+export function rasterType(bytes: Buffer) {
+	const head = bytes.toString("latin1", 0, 12);
+	if (head.startsWith("\x89PNG\r\n\x1a\n")) return "image/png";
+	if (head.startsWith("\xff\xd8\xff")) return "image/jpeg";
+	if (/^GIF8[79]a/.test(head)) return "image/gif";
+	if (head.startsWith("RIFF") && head.slice(8) === "WEBP") return "image/webp";
+	if (/^ftypavi[fs]$/.test(head.slice(4))) return "image/avif";
+	if (head.startsWith("BM") && bytes.length >= 26 && bytes.readUInt32LE(2) === bytes.length) return "image/bmp";
+	if (head.startsWith("\x00\x00\x01\x00") && bytes.length >= 22) return "image/x-icon";
+}
+
 function imageBytes({ mimeType, data }: Image): number {
 	const bytes = Buffer.from(data, "base64");
-	if (bytes.toString("base64") !== data) return 0;
-	const head = bytes.toString("latin1", 0, 12);
-	switch (mimeType) {
-		case "image/png": return head.startsWith("\x89PNG\r\n\x1a\n") ? bytes.length : 0;
-		case "image/jpeg": return head.startsWith("\xff\xd8\xff") ? bytes.length : 0;
-		case "image/gif": return /^GIF8[79]a/.test(head) ? bytes.length : 0;
-		case "image/webp": return head.startsWith("RIFF") && head.endsWith("WEBP") && head.length === 12 ? bytes.length : 0;
-	}
+	return bytes.toString("base64") === data && rasterType(bytes) === mimeType ? bytes.length : 0;
 }
 
 export function imageParts(images: { mimeType: string; data: string }[]) {
