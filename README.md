@@ -7,7 +7,11 @@ remote Pi continues when the local Pi disconnects.
 ## Install and pair
 
 Use Pi Roam 1.10 or 1.11 on both ends. Install the same plugin revision on
-each Pi. From a checkout on each machine, with that Pi running:
+each Pi. The pinned Quick Session component contract comes from a GitHub
+tarball. With npm 12, add `--allow-remote=root` to `npm ci` to allow that
+direct dependency for this command only. The host supplies Pi Roam itself.
+
+From a checkout on each machine, with that Pi running:
 
 ```sh
 npm ci --omit=dev --legacy-peer-deps --ignore-scripts
