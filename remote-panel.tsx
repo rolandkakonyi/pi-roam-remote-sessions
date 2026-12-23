@@ -1,9 +1,10 @@
 import { CodeBlock, imageLinks, Markdown, type MarkdownComponents } from "@earendil-works/elanor-markdown/react";
 import { Button, Card, Chip, Composer, type ComposerValue, Dropdown, ImageGrid, ImageViewer, type ImageViewerItem, Input, Message } from "@earendil-works/elanor-react";
+import { PI_WORKSPACE } from "@earendil-works/pi-roam/v1";
 import type { ModelChoice } from "@earendil-works/pi-roam/v1/harness";
-import { ComputerIcon, KeyboardArrowDownIcon, Menu, usePopup } from "@earendil-works/pi-roam/v1/web";
+import { ComputerIcon, KeyboardArrowDownIcon, Menu, usePopup, useRegistry } from "@earendil-works/pi-roam/v1/web";
 import { ModelPicker } from "@earendil-works/pi-roam/v1/web/providers";
-import { TranscriptColumn, TranscriptDock } from "@earendil-works/pi-roam/v1/web/transcript";
+import { ComposerParts, TranscriptColumn, TranscriptDock } from "@earendil-works/pi-roam/v1/web/transcript";
 import { type CSSProperties, type ReactNode, memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Activity, activityRows } from "./activity.tsx";
 import { RequestDetail } from "./inbox.tsx";
@@ -170,7 +171,7 @@ const Entry = memo(function Entry({ id, role, text, pending, images, steps, call
 		</Message.Root>
 	);
 	if (role === "assistant") return (
-		<div>
+		<div data-transcript-markdown="">
 			<Markdown text={text} writing={pending} components={markdown} breaks />
 			{pictures}
 			{session && id > 0 && !pending && mayHavePictures(text) &&
@@ -316,6 +317,17 @@ function FooterModel(props: { models: Models | undefined; value: ModelChoice | n
 	const actions = Composer.useActions();
 	const touch = window.matchMedia("(pointer: coarse)").matches;
 	return <ModelPicker {...props} variant="ghost" returnFocus={touch ? undefined : () => actions.focus({ at: "caret" })} />;
+}
+
+// Diff Support observes Markdown in its nearest composer scope. Do not mount arbitrary
+// local composer extensions or hand them a remote session as if it were a local one.
+function DiffSupport() {
+	const part = useRegistry(ComposerParts)?.get("rolandk.diffs.diffs")?.value;
+	const actions = Composer.useActions();
+	if (part?.slot !== "footer") return null;
+	const Footer = part.component;
+	return <Footer where={{ workspace: PI_WORKSPACE }} focus={() => actions.focus({ at: "caret" })}
+		insert={(value) => { if (typeof value === "string") actions.insert(value); }} />;
 }
 
 // Keep drafts and attachments in memory. Pi's session-bound composer uploads to a local workspace.
@@ -470,7 +482,7 @@ export function RemotePanel(props: Props) {
 	const retry = <Button hierarchy="tertiary" onClick={() => setRetryModels((n) => n + 1)}>Retry loading models</Button>;
 	const issue = !online ? "Remote Pi is offline." : error || viewError;
 	return (
-		<section aria-label="Remote session" style={{ display: "flex", flexDirection: "column", width: "100%", height: "100%",
+		<section aria-label="Remote session" data-attach-drop="" style={{ display: "flex", flexDirection: "column", width: "100%", height: "100%",
 			background: "var(--semantic-color-background-canvas)", overflow: "hidden" }}>
 			{issue && <div role="alert" style={{ ...column, ...row, color: "var(--semantic-color-text-negative)" }}>
 				{issue}
@@ -509,6 +521,7 @@ export function RemotePanel(props: Props) {
 					<Prompt working={!!view?.working} disabled={disabled || !view || !!viewError}
 						send={(content) => run({ op: "send", session, ...content })} stop={() => run({ op: "stop", session })}
 						footer={<>
+							<DiffSupport />
 							<div style={{ display: "flex", alignItems: "baseline", gap: "inherit", minWidth: 0 }}>
 								{models === null ? retry : <FooterModel models={models} value={view?.model ?? null}
 									onChange={disabled || !view ? undefined : (model) => void run({ op: "model", session, model })} />}

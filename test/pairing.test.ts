@@ -495,7 +495,23 @@ it("handles an inline question and confirms an Admin decision in the remote Inbo
 
 it("navigates between local and remote sessions in Coding history", { skip: BROWSER_SKIP, timeout: 45_000 }, async (t) => {
 	const remote = await destination(t);
-	const local = await isolatedPi(t, [TEST_MODEL_PROVIDER]);
+	// Stand in for Diff Support's visual footer without adding a test dependency on a second project.
+	const diffs = await mkdtemp(join(tmpdir(), "diff-footer-"));
+	t.after(() => rm(diffs, { recursive: true, force: true }));
+	await writeFile(join(diffs, "plugin.json"), JSON.stringify({
+		name: "rolandk.diffs", title: "Test footer", description: "Test footer.", version: "1.0.0", requires: ["pi.transcript"],
+	}));
+	await writeFile(join(diffs, "web.tsx"), `
+		import { defineFacet } from "@earendil-works/pi-roam/v1";
+		import { composerPart } from "@earendil-works/pi-roam/v1/web/transcript";
+		export default defineFacet((_, self) => {
+			composerPart(self, { slot: "footer", part: "rolandk.diffs.diffs",
+				component: ({ where }) => <span hidden data-test-diff={where.session ?? "outside"} /> });
+			composerPart(self, { slot: "footer", part: "rolandk.diffs.other",
+				component: () => <span hidden data-test-other="" /> });
+		});
+	`);
+	const local = await isolatedPi(t, [TEST_MODEL_PROVIDER, diffs]);
 	const principal = await owner(local, context);
 	const { pi } = await thingsStore(local.host, context);
 	const tools = callsAnswer([
@@ -519,7 +535,7 @@ it("navigates between local and remote sessions in Coding history", { skip: BROW
 	await granting.shareInbox({ id: grant.id, enabled: true }, context);
 	const question = await ask(remote.pi, "What color?");
 	const { pi: workspace } = await thingsStore(remote.pi.host, context);
-	await testModelProvider(remote.pi, { workspace, by: await owner(remote.pi, context), script: [tools, "Acknowledged"] }, context);
+	await testModelProvider(remote.pi, { workspace, by: await owner(remote.pi, context), script: [tools, "Acknowledged\n\n```diff\n- const retries = 1;\n+ const retries = 3;\n```\n\n```js\nconst retries = 3;\n```"] }, context);
 	const offer = await pairing.call({ id, command: { op: "models", workspace } }, context);
 	assert.equal(offer.kind, "models");
 	const row = offer.models[0]!;
@@ -571,6 +587,14 @@ it("navigates between local and remote sessions in Coding history", { skip: BROW
 	await browser.type(remoteField, "Say OK");
 	await browser.enter();
 	await browser.wait(`document.querySelector('${panel}')?.innerText.includes("Acknowledged")`);
+	const anchor = panel + ' [data-test-diff="outside"]';
+	await visible(anchor);
+	assert.equal(await browser.evaluate(`document.querySelector('${panel} [data-test-other]') === null`), true);
+	const snippets = `document.querySelector('${anchor}').closest('[data-attach-drop]')
+		.querySelectorAll('[data-transcript-markdown] [data-code-snippet] pre > code')`;
+	await browser.wait(`${snippets}.length === 2`);
+	assert.deepEqual(await browser.evaluate(`Array.from(${snippets}, code => code.textContent)`),
+		["- const retries = 1;\n+ const retries = 3;", "const retries = 3;"]);
 	const activity = panel + " [data-remote-activity]";
 	await browser.wait(`document.querySelector('${activity}')?.innerText.includes("Ran 2 commands")`);
 	const remoteActivity = await browser.box(activity);

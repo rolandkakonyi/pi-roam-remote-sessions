@@ -49,6 +49,11 @@ Consecutive tool calls share an activity row. Expand it for tool names and
 statuses. Tool arguments, raw text results and private reasoning stay on the
 originating Pi. Open that Pi for its full steps view and other tools.
 
+For red and green diff highlighting in replies, install and enable
+[Pi Roam Diff Support](https://github.com/rolandkakonyi/pi-roam-diff-support)
+on the **connecting Pi**. It styles the displayed text without reading a
+repository on either machine.
+
 Assistant replies can preview image files from the remote session, for example
 `![Plot](plot.png)` or a backticked path. Select a thumbnail to zoom, browse
 or download. The originating Pi resolves relative paths against the main
