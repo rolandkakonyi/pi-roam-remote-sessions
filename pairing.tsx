@@ -66,14 +66,26 @@ export function PairingSettings({ api, outgoing, incoming, refresh }: Controls &
 				<div>
 					<RowHeading>Pis with access to my sessions</RowHeading>
 					<RowNote>
-						Sharing lets the paired owner see pending requests and answer or decline questions as you.
+						Sharing the Inbox lets the paired owner see pending requests and answer or decline questions as you.
 						Allowing Admin decisions also lets that owner approve or decline temporary Admin for agents.
 						Sign-ins still require this Pi. Agents never get Inbox access.
 					</RowNote>
-					{share.error && <ErrorLine text="Could not change Inbox access." />}
+					{share.error && <ErrorLine text="Could not change sharing." />}
 					{incoming.map((peer) => (
 						<RowList key={peer.id}>
 							<ValueRow label={peer.name} control={remove(peer, "Revoke")} />
+							{(["files", "terminal"] as const).map((pane) => (
+								<SwitchRow key={pane} label={pane === "files" ? "Share Files and Changes" : "Allow Terminal"}
+									data={{ "data-share-pane": pane }}
+									description={pane === "files"
+										? "Browse session folders including hidden files, review changes across their repositories and save drafts as you."
+										: "Run commands as the machine account, including outside session folders. Turning this off ends these shells."}
+									checked={peer[pane] === true} disabled={share.pending}
+									onChange={(enabled) => void share.run(async (ctx) => {
+										await api.sharePane({ id: peer.id, pane, enabled }, ctx);
+										refresh();
+									})} />
+							))}
 							<SwitchRow label={`Share Inbox with ${peer.name}`} data={{ "data-share-inbox": peer.id }}
 								checked={peer.inbox === true} disabled={share.pending}
 								onChange={(enabled) => void share.run(async (ctx) => {

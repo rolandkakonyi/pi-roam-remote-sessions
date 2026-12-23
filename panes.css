@@ -1,0 +1,42 @@
+.remote-session-panes, .remote-session-content, .remote-session-chat, .remote-session-pane {
+	display: flex;
+	flex: 1;
+	min-height: 0;
+	min-width: 0;
+	overflow: hidden;
+}
+
+.remote-session-panes {
+	container-type: inline-size;
+}
+
+.remote-session-panes, .remote-session-chat, .remote-session-pane {
+	flex-direction: column;
+}
+
+.remote-session-tabs {
+	display: flex;
+	align-items: center;
+	gap: 2px;
+	overflow-x: auto;
+	padding: 4px 8px;
+	border-bottom: 1px solid color-mix(in srgb, currentColor 12%, transparent);
+}
+
+.remote-session-tabs button[aria-pressed=true] {
+	background: var(--semantic-color-background-fill-ghost-neutral-active);
+}
+
+.remote-session-pane {
+	border-inline-start: 1px solid color-mix(in srgb, currentColor 12%, transparent);
+}
+
+@container (width < 820px) {
+	.remote-session-chat:has(+ .remote-session-pane) {
+		display: none;
+	}
+
+	.remote-session-pane {
+		border-inline-start: 0;
+	}
+}

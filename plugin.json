@@ -13,6 +13,7 @@
 		"pi.harness",
 		"pi.mentions",
 		"pi.providers",
-		"pi.transcript"
+		"pi.transcript",
+		"pi.vcs"
 	]
 }

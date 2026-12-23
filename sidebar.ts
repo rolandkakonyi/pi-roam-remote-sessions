@@ -1,8 +1,9 @@
-import { arr, checkValue, obj, oneOf, type Static, str } from "@earendil-works/pi-roam/v1";
+import { arr, bool, checkValue, obj, oneOf, opt, type Static, str } from "@earendil-works/pi-roam/v1";
 
 const Session = obj({
 	id: str(),
 	name: str(),
+	pinned: opt(bool()),
 	status: oneOf("idle", "working", "failed", "stopped", "needs-you", "unread"),
 });
 

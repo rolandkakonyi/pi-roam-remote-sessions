@@ -10,6 +10,7 @@ import { execute } from "./operations.ts";
 import { isOwner, type Peers } from "./peers.ts";
 import { remoteSessions } from "./plugin.ts";
 import { Command, Reply } from "./protocol.ts";
+import type { Shells } from "./terminal.ts";
 
 const endpoint = remoteSessions.route("v1");
 const secret = str({ min: 32, max: 200 });
@@ -80,10 +81,11 @@ function answer(status: number, value: string | Reply | { token: string }): Http
 	return { kind: "json", status, value, headers: { "Cache-Control": "no-store" } };
 }
 
-export function serveEndpoint(host: FacetHost<PiRoamPrincipal>, peers: Peers, invitations: Invitations) {
+export function serveEndpoint(host: FacetHost<PiRoamPrincipal>, peers: Peers, invitations: Invitations, shells: Shells) {
 	contribute(host, remoteSessions.id("endpoint"), (self) => {
 		const runtime = self.registry(ServerRuntime);
 		const machines = self.registry(MachineConnections);
+		self.onLive((ctx) => shells.serve(ctx));
 
 		async function handle(request: Request, ctx: Ctx<PiRoamPrincipal>) {
 			if (request.kind === "pair") {
@@ -101,7 +103,8 @@ export function serveEndpoint(host: FacetHost<PiRoamPrincipal>, peers: Peers, in
 			if (agent && !["index", "view", "create", "send", "stop"].includes(command.op)) return answer(400, "invalid");
 			// A grant acts only as the person who issued it, never as the server's default owner.
 			const reply = await runtime.value.host.root(
-				(caller) => execute(caller, command, ctx, agent, grant.inbox, machines.value), ctx, { principal: { kind: "person", ...owner } },
+				(caller) => execute(caller, command, ctx, agent, grant.inbox, { machines: machines.value, shells, grant }),
+				ctx, { principal: { kind: "person", ...owner } },
 			);
 			return answer(200, reply);
 		}

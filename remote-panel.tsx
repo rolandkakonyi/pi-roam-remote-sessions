@@ -7,6 +7,7 @@ import { ModelPicker } from "@earendil-works/pi-roam/v1/web/providers";
 import { ComposerParts, TranscriptColumn, TranscriptDock } from "@earendil-works/pi-roam/v1/web/transcript";
 import { type CSSProperties, type ReactNode, memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Activity, activityRows } from "./activity.tsx";
+import { SessionPanes } from "./panes.tsx";
 import { RequestDetail } from "./inbox.tsx";
 import type { Outcome, Peer } from "./contract.ts";
 import { type Command, type Line, raster } from "./protocol.ts";
@@ -513,7 +514,7 @@ export function RemotePanel(props: Props) {
 				<Button type="submit" disabled={disabled || !group || !name.trim()}>{session ? "Save" : "Create session"}</Button>
 				<Button type="button" hierarchy="secondary" onClick={() => session ? setEditing(undefined) : close()}>Cancel</Button>
 			</form>}
-			{session && <>
+			{session && <SessionPanes session={session} call={call} peer={peer} access={view?.panes} online={online && !viewError}>
 				<Transcript view={view} loading={pending === "view"} disabled={disabled || !!viewError}
 					online={online && !viewError} session={session} peer={peer} call={call} refresh={() => { refresh(); reload(); }}
 					older={(before) => run({ op: "view", session, before })} />
@@ -535,7 +536,7 @@ export function RemotePanel(props: Props) {
 							</div>
 						</>} />
 				</TranscriptDock>
-			</>}
+			</SessionPanes>}
 		</section>
 	);
 }

@@ -3,12 +3,14 @@ import { it } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { BACKGROUND_CONTEXT as context, type SessionId } from "@earendil-works/pi-roam/v1";
 import { inputMentions } from "@earendil-works/pi-roam/v1/harness";
+import { MachineConnections } from "@earendil-works/pi-roam/v1/server/environments";
 import { AgentConversation, ROOT_MAIN, SessionControl } from "@earendil-works/pi-roam/v1/sessions";
 import type { EntryRecord } from "@earendil-works/pi-roam/v1/web";
 import { owner, person, TEST_MODEL_PROVIDER, testModelProvider, thingsStore } from "@earendil-works/pi-roam/v1/testing";
 import { imageParts } from "../image.ts";
 import { execute } from "../operations.ts";
 import type { Command } from "../protocol.ts";
+import { Shells } from "../terminal.ts";
 import { isolatedPi } from "./pi.ts";
 
 const png = {
@@ -35,7 +37,14 @@ it("manages a native session and keeps owner and agent submissions distinct", as
 		server.host.root((root) => server.host.root((ctx) => execute(ctx, command, root, agent), root, { principal: by }), context);
 	const delegate = { name: "Reader", session: "caller" };
 	await server.host.root(async (ctx) => {
-		const delegated = (command: Command) => execute(ctx, command, ctx, delegate, "elevations");
+		const machines = (await server.host.registry(MachineConnections, context)).value;
+		const grant = { id: "pairing", files: true, terminal: true };
+		const resources = { machines, shells: new Shells(), grant };
+		const delegated = (command: Command) => execute(ctx, command, ctx, delegate, "elevations", resources);
+		await assert.rejects(delegated({ op: "terminal", session: "s", action: { kind: "attach" } }), /disabled/);
+		await assert.rejects(delegated({ op: "files", session: "s", action: { path: "" } }), /disabled/);
+		await assert.rejects(delegated({ op: "changes", session: "s", action: { kind: "list" } }), /disabled/);
+		await assert.rejects(delegated({ op: "pin", session: "s", pinned: true }), /Only people/);
 		assert.ok(!("waiting" in await delegated({ op: "index" })));
 		await assert.rejects(delegated({ op: "preview", session: "s", entry: 1, index: 0 }), /unavailable/);
 		await assert.rejects(delegated({ op: "inbox" }), /disabled/);

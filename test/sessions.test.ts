@@ -8,6 +8,7 @@ import { makeWorkspace, Things } from "@earendil-works/pi-roam/v1/server";
 import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import { owner, person as createPerson, thingsStore } from "@earendil-works/pi-roam/v1/testing";
 import { Pairing } from "../contract.ts";
+import { execute } from "../operations.ts";
 import { sessionIndex } from "../session-index.ts";
 import { updateSidebar } from "../sidebar.ts";
 import { isolatedPi } from "./pi.ts";
@@ -71,4 +72,28 @@ it("groups live sessions by project and drops archived sessions", async (t) => {
 			[project, "Example", ["Project session"]],
 		]);
 	}, context, { principal: { kind: "person", person, name: "Owner" } });
+});
+
+it("pins a session only for the paired person and rejects agent and non-session pins", async (t) => {
+	const server = await isolatedPi(t);
+	const { pi } = await thingsStore(server.host, context);
+	const principal = await owner(server, context);
+	const other = await createPerson(server, { name: "Editor", in: [pi] }, context);
+	const { workspace: session } = await server.host.root(async (ctx) => makeWorkspace(
+		await ctx.get(Things, {}), SessionWorkspace,
+		{ workspace: pi, name: "Shared", by: { kind: "person", person: principal.person }, input: { model: null } }, ctx,
+	), context);
+	const pinned = (by = principal) => server.host.root(async (ctx) =>
+		(await sessionIndex(ctx, pi))[0]!.sessions.find((row) => row.id === session)?.pinned, context, { principal: by });
+	const pin = (value: boolean) => server.host.root((ctx) =>
+		execute(ctx, { op: "pin", session, pinned: value }, ctx), context, { principal });
+	assert.deepEqual(await pin(true), { kind: "ok" });
+	assert.equal(await pinned(), true);
+	assert.equal(await pinned(other), false);
+	await server.host.root(async (ctx) => {
+		await assert.rejects(execute(ctx, { op: "pin", session: pi, pinned: true }, ctx), /Session unavailable/);
+		await assert.rejects(execute(ctx, { op: "pin", session, pinned: false }, ctx, { session: "a", name: "Agent" }), /Only people/);
+	}, context, { principal });
+	await pin(false);
+	assert.equal(await pinned(), false);
 });

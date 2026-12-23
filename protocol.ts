@@ -1,6 +1,9 @@
 import { arr, bool, int, lit, obj, oneOf, opt, Question, type Static, str, union } from "@earendil-works/pi-roam/v1";
 import { ModelChoice } from "@earendil-works/pi-roam/v1/harness";
 import { ProviderRows } from "@earendil-works/pi-roam/v1/providers";
+import { ChangesAction, ChangesResult } from "./changes-protocol.ts";
+import { FilesAction, FilesResult, RasterData, RasterMime } from "./files-protocol.ts";
+import { TerminalAction, TerminalResult } from "./terminal-protocol.ts";
 import { SidebarGroups } from "./sidebar.ts";
 
 const id = str({ min: 1, max: 200 });
@@ -14,12 +17,15 @@ export type Duration = Static<typeof Duration>;
 export const raster = /\.(?:png|jpe?g|gif|webp|avif|bmp|ico)$/i;
 const previewIndex = int({ min: 0, max: 7 });
 const Preview = obj({
-	filename: str(), alt: str(), data: str({ max: 8 * 1024 * 1024 }),
-	mimeType: oneOf("image/png", "image/jpeg", "image/webp", "image/gif", "image/avif", "image/bmp", "image/x-icon"),
+	filename: str(), alt: str(), data: RasterData, mimeType: RasterMime,
 });
 export type Preview = Static<typeof Preview>;
 
 export const Command = union([
+	obj({ op: lit("pin"), session: id, pinned: bool() }),
+	obj({ op: lit("terminal"), session: id, action: TerminalAction }),
+	obj({ op: lit("files"), session: id, action: FilesAction }),
+	obj({ op: lit("changes"), session: id, action: ChangesAction }),
 	obj({ op: lit("preview"), session: id, entry: int({ min: 1 }), index: previewIndex }),
 	obj({ op: lit("index") }),
 	obj({ op: lit("inbox"), after: opt(id) }),
@@ -63,13 +69,19 @@ const Line = obj({
 });
 export type Line = Static<typeof Line>;
 
+const PaneAccess = obj({ files: bool(), terminal: bool() });
+export type PaneAccess = Static<typeof PaneAccess>;
+
 export const Reply = union([
+	obj({ kind: lit("terminal"), result: TerminalResult }),
+	obj({ kind: lit("files"), result: FilesResult }),
+	obj({ kind: lit("changes"), result: ChangesResult }),
 	obj({ kind: lit("preview"), picture: opt(Preview), next: opt(previewIndex) }),
 	obj({ kind: lit("index"), groups: SidebarGroups, waiting: opt(int({ min: 0 })) }),
 	obj({ kind: lit("inbox"), rows: arr(InboxItem), next: opt(id) }),
 	obj({ kind: lit("models"), models: arr(ProviderRows) }),
 	obj({ kind: lit("created"), session: id }),
-	obj({ kind: lit("view"), inbox: opt(InboxAccess), working: bool(), entries: arr(Line), more: bool(), model: opt(ModelChoice) }),
+	obj({ kind: lit("view"), panes: opt(PaneAccess), inbox: opt(InboxAccess), working: bool(), entries: arr(Line), more: bool(), model: opt(ModelChoice) }),
 	obj({ kind: lit("ok") }),
 ]);
 export type Reply = Static<typeof Reply>;

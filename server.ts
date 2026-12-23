@@ -6,6 +6,7 @@ import { Invitations } from "./invitations.ts";
 import { isOwner, Peers, serveCache } from "./peers.ts";
 import type { Command } from "./protocol.ts";
 import { SidebarRows } from "./session-index.ts";
+import { Shells } from "./terminal.ts";
 import { exchange, httpsOrigin, requestSession, serveEndpoint } from "./transport.ts";
 import { serveVault } from "./vault.ts";
 
@@ -20,7 +21,8 @@ export default defineFacet((host) => {
 	serveCache(host);
 	const peers = new Peers(serveVault(host));
 	const invitations = new Invitations();
-	serveEndpoint(host, peers, invitations);
+	const shells = new Shells();
+	serveEndpoint(host, peers, invitations, shells);
 
 	async function call(
 		id: string, command: Command, ctx: Context,
@@ -87,6 +89,16 @@ export default defineFacet((host) => {
 				},
 				remove: async ({ id }, ctx) => {
 					await peers.remove(owner, id, ctx);
+					shells.revoke(id);
+					return null;
+				},
+				sharePane: async ({ id, pane, enabled }, ctx) => {
+					await peers.update(ctx, ({ incoming }) => {
+						const grant = incoming.find((row) => row.id === id && row.owner === owner);
+						if (!grant) throw new Error("Pairing unavailable.");
+						grant[pane] = enabled;
+					});
+					if (pane === "terminal" && !enabled) shells.revoke(id);
 					return null;
 				},
 				shareInbox: async ({ id, enabled, elevations }, ctx) => {

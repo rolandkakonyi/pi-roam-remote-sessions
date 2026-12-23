@@ -10,6 +10,7 @@ Use Pi Roam 1.10 or 1.11 on both ends. Install the same plugin revision on
 each Pi. From a checkout on each machine, with that Pi running:
 
 ```sh
+npm ci --omit=dev --ignore-scripts
 pi-roam plugin install "$PWD"
 ```
 
@@ -41,6 +42,12 @@ to select a project and model for a new session. Each conversation has a local
 Pi address. Back, Forward and reload work across local and remote sessions.
 The address identifies the pairing and session, but grants no access.
 
+Open a session row’s **…** menu, right-click the row or press Shift+F10
+while it has focus. Pin or unpin it for the granting owner, rename it,
+stop a running agent or confirm an archive. Pinned sessions sort first
+within each remote project. Settings, sharing, moving and deletion open
+on the originating Pi, which may require a separate sign-in.
+
 Use the model and thinking controls below the message field. The Pi name on
 the right opens **Rename**, **Archive** and **Close**. The conversation shows
 Markdown, code, tool activity and images. You can send a follow-up, steer
@@ -68,9 +75,47 @@ delegated agent tools. Reopen the session to refresh changed files.
 
 The sidebar polls for changes and reconnects automatically. When a Pi is
 offline, its actions are disabled. The local index keeps only project and
-session IDs, names and last-known status. Viewing a conversation does not
+session IDs, names, pins and last-known status. Viewing a conversation does not
 save a local copy. The panel refreshes while visible, about once per second
 during a run.
+
+## Terminal, Files and Changes
+
+Choose a tab above the chat. Wide windows show the pane beside the chat;
+on smaller screens select **Chat** to return. On the **granting Pi**,
+open Remote sessions → settings → **Pis with access to my sessions**.
+Two independent switches start off for every pairing. Neither grants
+access through the delegated agent tools. The plugin does not save these
+panes' contents in the local index.
+
+**Share Files and Changes** lets the paired owner:
+
+- Browse the main conversation’s working folder, including hidden files.
+  Links outside that folder are not followed. Preview UTF-8 text up to
+  1 MiB and supported raster images up to 6 MiB. Select **Open diff** to
+  inspect a changed file.
+- Review the repository containing that folder, which can include sibling
+  folders. The originating Pi needs a version control backend such as Git.
+  Git combines staged, unstaged and untracked changes in one working diff.
+  Select a line number and **Save draft** to leave a native review comment
+  as the granting owner. Finish the review on that Pi. Nothing is sent to
+  the agent automatically.
+
+**Allow Terminal** grants interactive shell access as the machine account.
+It requires the granting owner’s native machine Use permission and is **not**
+confined to the session folder. Only enable it for a trusted pairing.
+
+Select **Start terminal** to run a shell in the main conversation’s folder.
+There is one shell per pairing and session, separate from Pi’s own terminal
+list. Leaving the tab or disconnecting does not stop it. Reopen **Terminal**
+to reattach, with up to 256 KiB of output replayed from memory. After a
+connection failure, check the output before retyping a command. Input is
+not retried automatically.
+
+Use **End terminal** to close the shell. Revoking the pairing or turning
+off **Allow Terminal** on the granting Pi closes its shells. Local **Forget**
+alone does not notify the other Pi. Shells do not survive session archival,
+a restart of the originating Pi or a reload of its plugin.
 
 ## Remote Inbox
 
@@ -113,7 +158,7 @@ In an eligible local session, type `@` and search for a remote session by
 title, project or Pi. The mention identifies the peer and session; it does
 not include a transcript. Main agents can list peers and sessions, read text,
 create sessions, send messages and stop runs. They cannot change pairings,
-rename or archive sessions. Messages they send are attributed to a remote
+pin, rename or archive sessions. Messages they send are attributed to a remote
 agent, not a person.
 
 **Privacy:** mentions, tool results and quoted material can remain in the
@@ -125,5 +170,5 @@ even though new delegated requests are blocked.
 Use Node.js 26.15.1 or later and OpenSSL with `req -addext` for the
 loopback HTTPS fixture. Run `npm ci --ignore-scripts`, `npm run check` and
 `npm test`. Tests use isolated Pis and a simulated model provider. To include
-the navigation and composer test, set `PI_ROAM_BROWSER_TESTS=1` and
+the browser tests, set `PI_ROAM_BROWSER_TESTS=1` and
 `CHROMIUM_BIN` to the path of a Chromium executable when running `npm test`.

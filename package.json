@@ -23,5 +23,9 @@
 	"scripts": {
 		"check": "tsc -p . && pi-roam plugin check .",
 		"test": "node --import @earendil-works/pi-roam/v1/testing/register --test --test-timeout=90000 test/*.test.ts"
+	},
+	"dependencies": {
+		"@xterm/addon-fit": "0.11.0",
+		"@xterm/xterm": "6.0.0"
 	}
 }

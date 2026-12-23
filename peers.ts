@@ -84,8 +84,9 @@ export class Peers {
 		for (const { id, name, origin, delegation, owner: person } of data.outgoing) {
 			if (person === owner) outgoing.push({ id, name, origin, delegation, groups: await cache.read({ id }, ctx) });
 		}
-		const incoming = data.incoming.filter((p) => p.owner === owner).map(({ id, name, inbox, elevations }) => ({
+		const incoming = data.incoming.filter((p) => p.owner === owner).map(({ id, name, inbox, elevations, files, terminal }) => ({
 			id, name, inbox: inbox === true, elevations: inbox === true && elevations === true,
+			files: files === true, terminal: terminal === true,
 		}));
 		return { outgoing, incoming };
 	}
@@ -102,7 +103,10 @@ export class Peers {
 		const grant = (await this.read(ctx)).incoming.find(({ hash }) => matchesHash(token, hash));
 		if (grant && await isOwner(grant.owner, ctx)) {
 			const inbox = !grant.inbox ? undefined : grant.elevations ? "elevations" : "questions";
-			return { owner: grant.owner, inbox } as const;
+			return {
+				id: grant.id, owner: grant.owner, inbox,
+				files: grant.files === true, terminal: grant.terminal === true,
+			} as const;
 		}
 		return undefined;
 	}

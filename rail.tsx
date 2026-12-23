@@ -5,6 +5,7 @@ import {
 	ChevronRightIcon,
 	ErrorLine,
 	InboxIcon,
+	KeepIcon,
 	KeyboardArrowDownIcon,
 	PageConnection,
 	type PlainAccess,
@@ -12,8 +13,10 @@ import {
 	type RouteShape,
 	SettingsIcon,
 	SheetFrame,
+	slotOf,
 	useAction,
 	useHeld,
+	useHost,
 	useLinks,
 	useMe,
 	usePageSlot,
@@ -31,6 +34,7 @@ import { PairingSettings } from "./pairing.tsx";
 import { remoteSessions } from "./plugin.ts";
 import type { Command } from "./protocol.ts";
 import { RemotePanel } from "./remote-panel.tsx";
+import { RowMenu } from "./row-menu.tsx";
 import { type SidebarGroups, type SidebarState, updateSidebar } from "./sidebar.ts";
 
 type Api = PlainAccess<typeof Pairing>;
@@ -55,6 +59,8 @@ export const sessionRoute: RouteShape<Target | undefined> = {
 
 // The routed view owns the active Pi's poll even when the sidebar is hidden.
 const Active = plugin(remoteSessions.name).pageSlot<(Target & SidebarState) | undefined>("active", { initial: undefined });
+// A row action must refresh the routed poll even when the sidebar's own poll is paused.
+const RowChange = plugin(remoteSessions.name).pageSlot<{ archived?: string }>("row-change", { initial: {} });
 
 export function RemoteRail({ root }: { root: WorkspaceId }) {
 	const me = useMe();
@@ -197,6 +203,11 @@ function ActivePanel({ api, peer, connected, target, open, close }: {
 	const { state, checked, revoked, call, refresh } = usePeer(api, peer, connected);
 	const { id, session, inbox } = target;
 	const [, setActive] = usePageSlot(Active);
+	const changes = slotOf(useHost(), RowChange, id);
+	useEffect(() => changes.subscribe(() => {
+		if (session && changes.read().archived === session) close();
+		else refresh();
+	}), [changes, session, close, refresh]);
 	useEffect(() => {
 		setActive({ id, session, inbox, ...state });
 		return () => setActive(undefined);
@@ -222,7 +233,12 @@ function PeerRows({ api, peer, connected, active, show }: {
 }) {
 	const { id } = peer;
 	const [expanded, setExpanded] = useState(true);
-	const { state, revoked } = usePeer(api, peer, connected && !active);
+	const { state, revoked, refresh, call } = usePeer(api, peer, connected && !active);
+	const changes = slotOf(useHost(), RowChange, id);
+	function changed(archived?: string) {
+		changes.set({ archived });
+		refresh();
+	}
 	const online = connected && !revoked && (active ?? state).online;
 	const groups = revoked ? [] : (active ?? state).groups;
 	const waiting = (active ?? state).waiting;
@@ -256,15 +272,18 @@ function PeerRows({ api, peer, connected, active, show }: {
 			{expanded && groups.map((group) => (
 				<Group
 					key={group.id} group={group} online={online} selected={active?.session}
-					open={(session) => show({ id, session })}
+					open={(session) => show({ id, session })} peer={peer} call={call} changed={changed}
 				/>
 			))}
 		</>
 	);
 }
 
-function Group({ group, online, selected, open }: {
+function Group({ group, online, selected, open, peer, call, changed }: {
 	group: SidebarGroups[number];
+	peer: Peer;
+	call: (command: Command) => Promise<Outcome>;
+	changed: (archived?: string) => void;
 	online: boolean;
 	selected: string | undefined;
 	open: (session: string) => void;
@@ -280,20 +299,23 @@ function Group({ group, online, selected, open }: {
 				<span style={label}>{group.name}</span>
 				<small>{group.sessions.length}</small>
 			</Button>
-			{expanded && group.sessions.map(({ id, name, status }) => (
-				<Button
-					key={id} disabled={!online} hierarchy="tertiary" onClick={() => open(id)}
-					aria-current={selected === id ? "page" : undefined} title={`${name} · ${status}`}
-					style={{
-						...line, paddingInlineStart: "var(--semantic-dimension-size-medium)",
-						background: selected === id ? "var(--semantic-color-background-fill-ghost-neutral-active)" : undefined,
-					}}
-				>
-					<span style={label}>{name || "Untitled session"}</span>
-					{status === "stopped" || status === "needs-you" ? (
-						<small>{status === "stopped" ? "Stopped" : "Needs you"}</small>
-					) : <SessionMark status={status} />}
-				</Button>
+			{expanded && group.sessions.toSorted((a, b) => Number(!!b.pinned) - Number(!!a.pinned)).map((session) => (
+				<RowMenu key={session.id} session={session} peer={peer} online={online} call={call} changed={changed}>
+					<Button
+						disabled={!online} hierarchy="tertiary" onClick={() => open(session.id)}
+						iconStart={session.pinned ? <KeepIcon /> : undefined}
+						aria-current={selected === session.id ? "page" : undefined} title={`${session.name} · ${session.status}`}
+						style={{
+							...line, paddingInlineStart: "var(--semantic-dimension-size-medium)",
+							background: selected === session.id ? "var(--semantic-color-background-fill-ghost-neutral-active)" : undefined,
+						}}
+					>
+						<span style={label}>{session.name || "Untitled session"}</span>
+						{session.status === "stopped" || session.status === "needs-you" ? (
+							<small>{session.status === "stopped" ? "Stopped" : "Needs you"}</small>
+						) : <SessionMark status={session.status} />}
+					</Button>
+				</RowMenu>
 			))}
 		</div>
 	);

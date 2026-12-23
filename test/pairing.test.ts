@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { once } from "node:events";
-import { mkdtemp, readFile, rm, truncate, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, realpath, rm, truncate, writeFile } from "node:fs/promises";
 import { request } from "node:http";
 import { createServer } from "node:https";
 import { tmpdir } from "node:os";
@@ -369,6 +369,197 @@ async function signedInBrowser(t: TestContext, local: TestServer) {
 	await browser.evaluate(`localStorage.setItem(${JSON.stringify(SIGN_IN_STORAGE)}, ${JSON.stringify(token)})`);
 	return { browser, origin };
 }
+
+async function panelFixture(t: TestContext) {
+	const remote = await destination(t);
+	const local = await isolatedPi(t);
+	const granting = await (await asOwner(remote.pi)).get(Pairing, {}, context);
+	const pairing = await (await asOwner(local)).get(Pairing, {}, context);
+	const { code } = await granting.invite({}, context);
+	await pairing.connect({ origin: remote.origin, code, name: "Studio", label: "Desk" }, context);
+	const { id } = (await pairing.peers({}, context)).outgoing[0]!;
+	const grant = (await granting.peers({}, context)).incoming[0]!;
+	const call = (command: Command) => pairing.call({ id, command }, context);
+	const share = (pane: "terminal" | "files", enabled: boolean) =>
+		granting.sharePane({ id: grant.id, pane, enabled }, context);
+	const store = await thingsStore(remote.pi.host, context);
+	const by = await owner(remote.pi, context);
+	const folder = await realpath(await mkdtemp(join(tmpdir(), "remote-panel-")));
+	t.after(() => rm(folder, { recursive: true, force: true }));
+	const machine = await remote.pi.host.root(async (ctx) =>
+		until((await ctx.get(OneThing, { kind: ThisDevice.name })).thing, (value) => value !== "", ctx), context);
+	const session = await store.makeWorkspace({
+		kind: SessionWorkspace.name, workspace: store.pi, name: "Workbench", by: { kind: "person", person: by.person },
+		input: { model: null, location: { kind: "folder", location: { machine, folder } } },
+	}, context);
+	return { local, remote, folder, session, share, call };
+}
+
+it("gates remote panes independently and reconnects only to the same live shell", async (t) => {
+	const { call, session, remote, share, folder } = await panelFixture(t);
+	const files = () => call({ op: "files", session, action: { path: "" } });
+	const changes = () => call({ op: "changes", session, action: { kind: "list" } });
+	const attach = () => call({ op: "terminal", session, action: { kind: "attach" } });
+	assert.equal((await files()).kind, "error");
+	assert.equal((await changes()).kind, "error");
+	assert.equal((await attach()).kind, "error");
+	await share("files", true);
+	assert.equal((await files()).kind, "files");
+	assert.equal((await changes()).kind, "changes");
+	assert.equal((await attach()).kind, "error");
+	await share("terminal", true);
+	await share("files", false);
+	assert.equal((await files()).kind, "error");
+	assert.equal((await changes()).kind, "error");
+	assert.deepEqual(await attach(), { kind: "terminal", result: { kind: "empty" } });
+	const start = () => call({ op: "terminal", session, action: { kind: "start", size: { rows: 24, cols: 120 } } });
+	const first = await start();
+	assert.equal(first.kind, "terminal");
+	assert.equal(first.result.kind, "screen");
+	const { id } = first.result;
+	const send = (input: string) => call({ op: "terminal", session, action: { kind: "sync", id, offset: 0, input } });
+	await call({ op: "terminal", session, action: { kind: "sync", id, offset: 0, size: { rows: 29, cols: 97 } } });
+	await send("printf 'SESSION-%s\\n' 842; stty size; pwd\r");
+	remote.offline(true);
+	assert.equal((await attach()).kind, "offline");
+	remote.offline(false);
+	const deadline = Date.now() + 10_000;
+	for (;;) {
+		const reply = await attach();
+		assert.equal(reply.kind, "terminal");
+		assert.equal(reply.result.kind, "screen");
+		assert.equal(reply.result.id, id);
+		const text = Buffer.from(reply.result.data, "base64").toString();
+		if (text.includes("SESSION-842") && text.includes("29 97") && text.includes(folder)) break;
+		if (Date.now() > deadline) assert.fail("No shell response in the session directory");
+		await delay(80);
+	}
+	await share("terminal", false);
+	assert.equal((await send("pwd\r")).kind, "error");
+	await share("terminal", true);
+	assert.deepEqual(await attach(), { kind: "terminal", result: { kind: "empty" } });
+	const second = await start();
+	assert.equal(second.kind, "terminal");
+	assert.equal(second.result.kind, "screen");
+	assert.notEqual(second.result.id, id);
+	assert.deepEqual(await send("pwd\r"), { kind: "terminal", result: { kind: "empty" } });
+	assert.equal((await call({ op: "archive", session })).kind, "ok");
+	assert.equal((await attach()).kind, "error");
+});
+
+it("browses remote files, saves a draft and reattaches to an interactive terminal", { skip: BROWSER_SKIP }, async (t) => {
+	const { local, remote, folder, share } = await panelFixture(t);
+	const git = (...args: string[]) => execFileSync("git", args, {
+		cwd: folder, env: { PATH: process.env.PATH, HOME: folder, GIT_CONFIG_NOSYSTEM: "1" },
+	});
+	git("init", "-q", "-b", "main");
+	const file = join(folder, "settings.ts");
+	await writeFile(file, "const retries = 1;\n");
+	git("add", "settings.ts");
+	git("-c", "user.name=Tester", "-c", "user.email=test@example.com", "commit", "-qm", "Initial");
+	await writeFile(file, "const retries = 3;\n");
+	const source = await signedInBrowser(t, remote.pi);
+	await source.browser.open(source.origin + "/?app=pi.coding.app");
+	await source.browser.click('[aria-label="Remote session settings"]');
+	for (const pane of ["files", "terminal"]) {
+		const selector = `[data-share-pane="${pane}"]`;
+		await source.browser.click(selector);
+		await source.browser.wait(`document.querySelector('${selector}')?.getAttribute("aria-checked") === "true"`);
+	}
+	const { browser, origin } = await signedInBrowser(t, local);
+	await browser.open(origin + "/?app=pi.coding.app");
+	await browser.click('aside button[title^="Workbench · "]');
+	const press = async (label: string) => {
+		const find = `[...document.querySelectorAll('button')].find(b => b.innerText.trim() === '${label}' && !b.disabled)`;
+		await browser.wait(find);
+		await browser.evaluate(find + ".click()");
+	};
+	await press("Files");
+	await browser.click('[data-remote-files] button[aria-label="settings.ts"]');
+	await browser.wait('document.querySelector("[data-remote-file-preview]")?.textContent.includes("retries = 3")');
+	await press("Open diff");
+	await browser.click('[aria-label="Comment on new line 1"]');
+	await browser.type('textarea[aria-label="Review comment"]', "Check the upper bound");
+	await press("Save draft");
+	await browser.wait('document.body.innerText.includes("Draft saved on Studio")');
+	await press("All changes");
+	await browser.click('[aria-label="Remote Changes"] [aria-label="settings.ts"]');
+	await browser.wait('document.body.innerText.includes("Review comments (1)")');
+	await press("Terminal");
+	await browser.evaluate('window.violations = []; document.addEventListener("securitypolicyviolation", e => window.violations.push(e.violatedDirective))');
+	await press("Start terminal");
+	const shell = "[data-remote-terminal]";
+	const output = `document.querySelector('${shell} .xterm-rows')?.textContent`;
+	await browser.wait(`document.querySelector('${shell} textarea') && document.body.innerText.includes("End terminal")`);
+	await browser.wait(`document.activeElement === document.querySelector('${shell} textarea')`);
+	await browser.wait(`getComputedStyle(document.querySelector('${shell} .xterm-rows')).fontFamily.includes("monospace")`);
+	await browser.call("Input.insertText", { text: "printf 'WORKBENCH-%s\\n' 591" });
+	await browser.enter();
+	await browser.wait(`${output}?.includes("WORKBENCH-591")`);
+	assert.deepEqual(await browser.evaluate("window.violations"), []);
+	await browser.reload();
+	await press("Terminal");
+	await browser.wait(`${output}?.includes("WORKBENCH-591")`);
+	await press("End terminal");
+	await press("End shell");
+	await browser.wait('document.body.innerText.includes("Start terminal")');
+	await share("files", false);
+	await press("Files");
+	await browser.wait('document.body.innerText.includes("Turn on Share Files and Changes")');
+	assert.equal(await browser.evaluate('document.querySelector("[data-remote-files]") === null'), true);
+	assert.deepEqual(browser.errors, []);
+	assert.deepEqual(source.browser.errors, []);
+});
+
+it("opens the remote row menu by mouse and keyboard and manages the selected session", { skip: BROWSER_SKIP }, async (t) => {
+	const { local, remote, call, session } = await panelFixture(t);
+	const { browser, origin } = await signedInBrowser(t, local);
+	await browser.open(origin + "/?app=pi.coding.app");
+	const row = 'aside button[title^="Workbench · "]';
+	await browser.click(row);
+	await browser.wait(`document.querySelector('${row}').getAttribute("aria-current") === "page"`);
+	const menu = "[data-remote-session-menu]";
+	async function item(label: string) {
+		const find = `[...document.querySelectorAll('${menu} [role="menuitem"]')].find(e=>e.innerText.trim()==='${label}')`;
+		await browser.wait(find);
+		await browser.evaluate(find + ".click()");
+		await browser.wait(`!document.querySelector('${menu}')`);
+	}
+	await browser.click('button[aria-label="Actions for Workbench"]');
+	await browser.wait(`document.querySelectorAll('${menu} a').length === 3`);
+	const links = await browser.evaluate(`Array.from(document.querySelectorAll('${menu} a'), a => a.pathname + a.search)`) as string[];
+	const source = await signedInBrowser(t, remote.pi);
+	await source.browser.open(source.origin + links[1]);
+	await source.browser.wait('document.querySelector("[data-coding-session-settings]")');
+	await source.browser.open(source.origin + links[2]);
+	await source.browser.wait('document.body.innerText.includes("Manage")');
+	assert.deepEqual(source.browser.errors, []);
+	await item("Pin");
+	await browser.wait(`document.querySelector('${row} svg')`);
+	const result = await call({ op: "index" });
+	assert.equal(result.kind, "index");
+	assert.equal(result.groups[0]!.sessions[0]!.pinned, true);
+	await browser.evaluate(`document.querySelector('${row}').dispatchEvent(new MouseEvent("contextmenu", { bubbles: true }))`);
+	await item("Unpin");
+	await browser.wait(`!document.querySelector('${row} svg')`);
+	await browser.evaluate(`document.querySelector('${row}').focus()`);
+	await browser.call("Input.dispatchKeyEvent", { type: "keyDown", key: "F10", code: "F10", modifiers: 8 });
+	await item("Rename");
+	const input = 'input[aria-label="Session name"]';
+	await browser.wait(`document.querySelector('${input}')`);
+	await browser.evaluate(`document.querySelector('${input}').select()`);
+	await browser.call("Input.insertText", { text: "Renamed" });
+	await browser.enter();
+	await browser.click('button[aria-label="Actions for Renamed"]');
+	await item("Archive");
+	const confirm = `[...document.querySelectorAll('form button[type="submit"]')].find(b => b.innerText === 'Archive')`;
+	await browser.wait(confirm);
+	const before = await call({ op: "index" });
+	assert.ok(before.kind === "index" && before.groups[0]!.sessions[0]!.id === session);
+	await browser.evaluate(confirm + ".click()");
+	await browser.wait('!document.querySelector(\'aside button[title^="Renamed · "]\') && !document.querySelector(\'section[aria-label="Remote session"]\')');
+	assert.deepEqual(browser.errors, []);
+});
 
 it("selects only local raster references and preserves Markdown order", () => {
 	assert.deepEqual(references([
